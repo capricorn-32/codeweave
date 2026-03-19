@@ -1,0 +1,48 @@
+import { useEffect } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuthStore } from './store/auth';
+import Navbar from './components/Navbar';
+import LoginPage from './pages/LoginPage';
+import SignupPage from './pages/SignupPage';
+import DashboardPage from './pages/DashboardPage';
+import EditorPage from './pages/EditorPage';
+import LandingPage from './pages/LandingPage';
+import './App.css';
+
+function App() {
+  const { user, loadUser, initializing } = useAuthStore();
+
+  useEffect(() => {
+    loadUser().catch(() => undefined);
+  }, [loadUser]);
+
+  if (initializing) {
+    return (
+      <div className="cw-loading-screen">
+        <div className="cw-loader-card">
+          <h1>CodeWeave</h1>
+          <p>Preparing your workspace...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cw-app-shell">
+      {user ? <Navbar /> : null}
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <LoginPage />} />
+        <Route path="/signup" element={user ? <Navigate to="/dashboard" replace /> : <SignupPage />} />
+        <Route path="/dashboard" element={user ? <DashboardPage /> : <Navigate to="/login" replace />} />
+        <Route
+          path="/editor/:sessionId"
+          element={user ? <EditorPage /> : <Navigate to="/login" replace />}
+        />
+        <Route path="*" element={<Navigate to={user ? '/dashboard' : '/'} replace />} />
+      </Routes>
+    </div>
+  );
+}
+
+export default App;
