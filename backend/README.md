@@ -156,11 +156,21 @@ make docker-run
   - FileRepository
   - CollaboratorRepository
 - **Services**: Implementation of domain interfaces for business logic
-  - UserService (registration, authentication, user management)
-  - SessionService (session CRUD, collaborator management)
-  - FileService (file CRUD, versioning)
-  - CompileService (code compilation)
+   - `user_service.go`: UserService (registration, authentication, user management)
+   - `session_service.go`: SessionService (session CRUD, collaborator management)
+   - `file_service.go`: FileService (file CRUD, versioning)
+   - `compile_service.go`: CompileService (code compilation)
 - **JWT TokenManager**: Token generation and validation
+
+### Backend Structure Conventions
+
+To keep the project maintainable as it grows:
+
+1. Keep one primary concern per file in `internal/infrastructure`.
+2. Add new services as `*_service.go` files instead of extending existing large files.
+3. Keep repository implementations isolated in `repositories.go` until split by entity is needed.
+4. Preserve constructor names (`NewXService`) so dependency wiring in `cmd/server/main.go` remains stable.
+5. Prefer adding shared helpers as small private functions near the service that uses them.
 
 ### Handler Layer (`internal/handler`)
 - HTTP request/response handling

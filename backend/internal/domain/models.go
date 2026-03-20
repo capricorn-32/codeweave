@@ -115,7 +115,7 @@ type UserService interface {
 }
 
 type SessionService interface {
-	CreateSession(ctx context.Context, userID, name, description string) (*Session, error)
+	CreateSession(ctx context.Context, userID, name, description string, isPublic bool) (*Session, error)
 	GetSession(ctx context.Context, sessionID string) (*Session, error)
 	ListSessions(ctx context.Context, userID string, limit, offset int) ([]*Session, error)
 	UpdateSession(ctx context.Context, session *Session) error
@@ -136,6 +136,9 @@ type FileService interface {
 type CompileService interface {
 	CompileCpp(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
 	CompilePython(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
+
+	// TODO: Implement support for other languages
+	// CompileJava(ctx context.Context, req *CompileRequest) (*CompileRequest, error)
 }
 
 type TokenManager interface {

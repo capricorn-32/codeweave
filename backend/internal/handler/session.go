@@ -20,6 +20,7 @@ func NewSessionHandler(sessionService domain.SessionService, fileService domain.
 type CreateSessionRequest struct {
 	Name        string `json:"name" binding:"required"`
 	Description string `json:"description"`
+	IsPublic    *bool  `json:"is_public"`
 }
 
 type AddCollaboratorRequest struct {
@@ -40,7 +41,12 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 		return
 	}
 
-	session, err := h.sessionService.CreateSession(c.Request.Context(), userID, req.Name, req.Description)
+	isPublic := true
+	if req.IsPublic != nil {
+		isPublic = *req.IsPublic
+	}
+
+	session, err := h.sessionService.CreateSession(c.Request.Context(), userID, req.Name, req.Description, isPublic)
 	if err != nil {
 		appErr := apperrors.GetAppError(err)
 		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
