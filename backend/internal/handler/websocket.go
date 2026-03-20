@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"time"
 
@@ -54,6 +56,11 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 		username = userID
 	}
 
+	clientID := c.Query("client_id")
+	if clientID == "" {
+		clientID = generateClientID()
+	}
+
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
@@ -64,6 +71,7 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 		Conn:      conn,
 		Send:      make(chan []byte, 256),
 		SessionID: sessionID,
+		ClientID:  clientID,
 		UserID:    userID,
 		Username:  username,
 	}
@@ -71,6 +79,7 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 	h.hub.Publish(sessionID, domain.WSMessage{
 		Type:      "system",
 		SessionID: sessionID,
+		ClientID:  clientID,
 		UserID:    userID,
 		Username:  username,
 		Data:      "connected",
@@ -78,4 +87,12 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 	}, nil)
 
 	h.hub.RunClient(client)
+}
+
+func generateClientID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "client-fallback"
+	}
+	return hex.EncodeToString(b)
 }

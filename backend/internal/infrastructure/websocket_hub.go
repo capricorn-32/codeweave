@@ -35,6 +35,7 @@ type WSClient struct {
 	Conn      WSConn
 	Send      chan []byte
 	SessionID string
+	ClientID  string
 	UserID    string
 	Username  string
 }
@@ -87,6 +88,7 @@ func (h *WebSocketHub) Run() {
 			joined := domain.WSMessage{
 				Type:      "join",
 				SessionID: client.SessionID,
+				ClientID:  client.ClientID,
 				UserID:    client.UserID,
 				Username:  client.Username,
 				Timestamp: time.Now().UTC(),
@@ -98,6 +100,7 @@ func (h *WebSocketHub) Run() {
 			left := domain.WSMessage{
 				Type:      "leave",
 				SessionID: client.SessionID,
+				ClientID:  client.ClientID,
 				UserID:    client.UserID,
 				Username:  client.Username,
 				Timestamp: time.Now().UTC(),
@@ -272,6 +275,7 @@ func normalizeInboundMessage(msg domain.WSMessage, client *WSClient) (domain.WSM
 		Type:      msg.Type,
 		SessionID: client.SessionID,
 		FileID:    msg.FileID,
+		ClientID:  client.ClientID,
 		UserID:    client.UserID,
 		Username:  client.Username,
 		Timestamp: time.Now().UTC(),

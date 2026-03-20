@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiService } from '../services/api';
 
+const generateClientId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+
+  return `client-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+};
+
 const isJwtExpired = (token: string): boolean => {
   try {
     const payload = JSON.parse(atob(token.split('.')[1]));
@@ -27,6 +35,7 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [connected, setConnected] = useState(false);
+  const clientIdRef = useRef<string>(generateClientId());
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const closedByEffectRef = useRef(false);
@@ -76,7 +85,7 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
         return;
       }
 
-      const wsUrl = toBrowserCompatibleWsUrl(apiService.websocketUrl(sessionId, token, username));
+      const wsUrl = toBrowserCompatibleWsUrl(apiService.websocketUrl(sessionId, token, username, clientIdRef.current));
       ws = new WebSocket(wsUrl);
       setSocket(ws);
 
@@ -134,5 +143,5 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
     }
   };
 
-  return { socket, messages, connected, send };
+  return { socket, messages, connected, send, clientId: clientIdRef.current };
 };

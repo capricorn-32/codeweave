@@ -172,10 +172,11 @@ export const apiService = {
     client.post<CompileResponse>(`/sessions/${sessionId}/compile/${language}`, { language, code, input }),
 
   // WebSocket URL builder for collaboration
-  websocketUrl: (sessionId: string, token: string, username?: string) => {
+  websocketUrl: (sessionId: string, token: string, username?: string, clientId?: string) => {
     const base = WS_BASE_URL.replace(/^http/, 'ws').replace(/\/+$/, '');
     const encodedName = encodeURIComponent(username || 'anonymous');
-    return `${base}/ws/${sessionId}?token=${encodeURIComponent(token)}&username=${encodedName}`;
+    const encodedClientId = encodeURIComponent(clientId || 'anonymous-client');
+    return `${base}/ws/${sessionId}?token=${encodeURIComponent(token)}&username=${encodedName}&client_id=${encodedClientId}`;
   },
 };
 

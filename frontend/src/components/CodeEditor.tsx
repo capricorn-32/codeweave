@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 
 interface RemoteCursor {
-  userId: string;
+  participantId: string;
   username: string;
   line: number;
   column: number;
@@ -37,7 +37,7 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
   const decorationIdsRef = useRef<string[]>([]);
   const frameRef = useRef<number | null>(null);
 
-  const cursorColorClass = useCallback((userId: string) => {
+  const cursorColorClass = useCallback((participantId: string) => {
     const palette = [
       'cw-remote-cursor-a',
       'cw-remote-cursor-b',
@@ -48,8 +48,8 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
     ];
 
     let hash = 0;
-    for (let i = 0; i < userId.length; i += 1) {
-      hash = (hash * 31 + userId.charCodeAt(i)) >>> 0;
+    for (let i = 0; i < participantId.length; i += 1) {
+      hash = (hash * 31 + participantId.charCodeAt(i)) >>> 0;
     }
 
     return palette[hash % palette.length];
@@ -113,7 +113,7 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
       const safeLine = Math.min(Math.max(1, cursor.line), model.getLineCount());
       const maxColumn = model.getLineMaxColumn(safeLine);
       const safeColumn = Math.min(Math.max(1, cursor.column), maxColumn);
-      const colorClass = cursorColorClass(cursor.userId);
+      const colorClass = cursorColorClass(cursor.participantId);
 
       return {
         range: new monaco.Range(safeLine, safeColumn, safeLine, safeColumn),

@@ -12,6 +12,7 @@ interface WSMessage {
   type: string;
   session_id: string;
   file_id?: string;
+  client_id?: string;
   user_id: string;
   username: string;
   data: unknown;
@@ -19,7 +20,7 @@ interface WSMessage {
 }
 
 interface RemoteCursor {
-  userId: string;
+  participantId: string;
   username: string;
   line: number;
   column: number;
@@ -54,9 +55,14 @@ const EditorPage: React.FC = () => {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
   const [connectedUserIds, setConnectedUserIds] = useState<string[]>([]);
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const cursorDebounceRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const saveInFlightRef = useRef(false);
+  const lastSavedCodeRef = useRef('');
 
-  const { connected, messages, send } = useWebSocket(sessionId || '', accessToken, user?.username);
+  const { connected, messages, send, clientId } = useWebSocket(sessionId || '', accessToken, user?.username);
 
   const loadFile = useCallback(async () => {
     try {
@@ -67,6 +73,8 @@ const EditorPage: React.FC = () => {
         const file = response.data[0];
         setCurrentFile(file);
         setCode(file.content);
+        lastSavedCodeRef.current = file.content;
+        setHasUnsavedChanges(false);
       } else {
         setStatusMessage('No file found for this session');
       }
@@ -140,7 +148,7 @@ const EditorPage: React.FC = () => {
     }
 
     if (message.type === 'code_update') {
-      if (message.user_id === user?.id) {
+      if (message.client_id && message.client_id === clientId) {
         return;
       }
 
@@ -151,6 +159,8 @@ const EditorPage: React.FC = () => {
       const payload = message.data as { content?: string };
       if (typeof payload?.content === 'string') {
         setCode(payload.content);
+        lastSavedCodeRef.current = payload.content;
+        setHasUnsavedChanges(false);
         setCurrentFile((prev) => {
           if (!prev) {
             return prev;
@@ -166,7 +176,7 @@ const EditorPage: React.FC = () => {
     }
 
     if (message.type === 'cursor_update') {
-      if (message.user_id === user?.id) {
+      if (message.client_id && message.client_id === clientId) {
         return;
       }
 
@@ -179,11 +189,12 @@ const EditorPage: React.FC = () => {
       const column = payload.column;
 
       setRemoteCursors((prev) => {
-        const withoutUser = prev.filter((cursor) => cursor.userId !== message.user_id);
+        const participantId = message.client_id || message.user_id;
+        const withoutUser = prev.filter((cursor) => cursor.participantId !== participantId);
         return [
           ...withoutUser,
           {
-            userId: message.user_id,
+            participantId,
             username: message.username,
             line,
             column,
@@ -209,7 +220,7 @@ const EditorPage: React.FC = () => {
           username: message.username,
           text,
           timestamp: message.timestamp,
-          own: message.user_id === user?.id,
+          own: !!message.client_id && message.client_id === clientId,
         },
       ]);
       return;
@@ -227,7 +238,8 @@ const EditorPage: React.FC = () => {
       }
 
       if (message.type === 'leave') {
-        setRemoteCursors((prev) => prev.filter((cursor) => cursor.userId !== message.user_id));
+        const leavingId = message.client_id || message.user_id;
+        setRemoteCursors((prev) => prev.filter((cursor) => cursor.participantId !== leavingId));
         setConnectedUserIds((prev) => prev.filter((id) => id !== message.user_id));
       }
 
@@ -235,11 +247,13 @@ const EditorPage: React.FC = () => {
         console.error('Failed to refresh collaborators after socket event:', err);
       });
     }
-  }, [messages, sessionId, user?.id, currentFile?.id, loadCollaborators]);
+  }, [messages, sessionId, user?.id, currentFile?.id, loadCollaborators, clientId]);
 
   const handleCodeChange = (newCode: string) => {
     setCode(newCode);
     if (!currentFile) return;
+
+    setHasUnsavedChanges(newCode !== lastSavedCodeRef.current);
     
     setCurrentFile({ ...currentFile, content: newCode });
 
@@ -249,6 +263,7 @@ const EditorPage: React.FC = () => {
         send({
           type: 'code_update',
           session_id: sessionId,
+          client_id: clientId,
           user_id: user.id,
           file_id: currentFile.id,
           username: user.username,
@@ -274,6 +289,7 @@ const EditorPage: React.FC = () => {
       send({
         type: 'cursor_update',
         session_id: sessionId,
+        client_id: clientId,
         file_id: currentFile.id,
         user_id: user.id,
         username: user.username,
@@ -304,6 +320,10 @@ const EditorPage: React.FC = () => {
       if (cursorDebounceRef.current !== null) {
         window.clearTimeout(cursorDebounceRef.current);
       }
+
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
     };
   }, []);
 
@@ -321,6 +341,7 @@ const EditorPage: React.FC = () => {
     send({
       type: 'chat_message',
       session_id: sessionId,
+      client_id: clientId,
       file_id: currentFile?.id,
       user_id: user.id,
       username: user.username,
@@ -411,17 +432,30 @@ const EditorPage: React.FC = () => {
     }
   };
 
-  const handleSaveFile = async () => {
+  const persistFile = useCallback(async (trigger: 'manual' | 'auto') => {
     if (!currentFile) {
-      setStatusMessage('Please load file first');
+      if (trigger === 'manual') {
+        setStatusMessage('Please load file first');
+      }
       return;
     }
-    
+
+    if (saveInFlightRef.current || code === lastSavedCodeRef.current) {
+      setHasUnsavedChanges(code !== lastSavedCodeRef.current);
+      return;
+    }
+
+    saveInFlightRef.current = true;
+    if (trigger === 'auto') {
+      setAutoSaving(true);
+    }
+
     try {
       const response = await apiService.updateFile(sessionId || '', currentFile.id, code);
       setCurrentFile(response.data);
-      setStatusMessage('Saved successfully');
-      console.log('File saved:', response.data);
+      lastSavedCodeRef.current = response.data.content;
+      setHasUnsavedChanges(false);
+      setStatusMessage(trigger === 'auto' ? 'Autosaved' : 'Saved successfully');
     } catch (err: any) {
       if (err?.response?.status === 403) {
         setInvalidAccessMessage('Your access to this session has been revoked.');
@@ -432,7 +466,39 @@ const EditorPage: React.FC = () => {
       const errorMsg = getApiErrorMessage(err, 'Failed to save file');
       console.error('Save failed:', err);
       setStatusMessage(errorMsg);
+    } finally {
+      saveInFlightRef.current = false;
+      if (trigger === 'auto') {
+        setAutoSaving(false);
+      }
     }
+  }, [code, currentFile, sessionId]);
+
+  useEffect(() => {
+    if (!currentFile || loading || invalidAccessMessage || !hasUnsavedChanges) {
+      return;
+    }
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      persistFile('auto').catch((err) => {
+        console.error('Autosave failed:', err);
+      });
+      autoSaveTimerRef.current = null;
+    }, 1200);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, [code, currentFile, hasUnsavedChanges, invalidAccessMessage, loading, persistFile]);
+
+  const handleSaveFile = async () => {
+    await persistFile('manual');
   };
 
   if (invalidAccessMessage) {
@@ -467,6 +533,8 @@ const EditorPage: React.FC = () => {
           <p>{statusMessage || 'Ready'}</p>
         </div>
         <div className="cw-inline-actions">
+          {autoSaving && <span className="cw-muted">Autosaving...</span>}
+          {!autoSaving && hasUnsavedChanges && <span className="cw-muted">Unsaved changes</span>}
           <span className={`cw-status-pill ${connected ? 'online' : 'offline'}`}>
             {connected ? 'Connected' : 'Offline'}
           </span>
