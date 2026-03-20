@@ -11,6 +11,7 @@ const DashboardPage: React.FC = () => {
   const [showModal, setShowModal] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [isPublic, setIsPublic] = useState(false);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -42,9 +43,10 @@ const DashboardPage: React.FC = () => {
     try {
       setCreating(true);
       setError('');
-      const response = await apiService.createSession(title, description);
+      const response = await apiService.createSession(title, description, isPublic);
       setTitle('');
       setDescription('');
+      setIsPublic(false);
       setShowModal(false);
       navigate(`/editor/${response.data.id}`);
     } catch (err: any) {
@@ -162,6 +164,27 @@ const DashboardPage: React.FC = () => {
                   rows={3}
                 />
               </label>
+
+              <div>
+                <p>Visibility</p>
+                <div className="cw-inline-actions">
+                  <button
+                    type="button"
+                    className={isPublic ? 'cw-btn-primary' : 'cw-btn-ghost'}
+                    onClick={() => setIsPublic(true)}
+                  >
+                    Public
+                  </button>
+                  <button
+                    type="button"
+                    className={!isPublic ? 'cw-btn-primary' : 'cw-btn-ghost'}
+                    onClick={() => setIsPublic(false)}
+                  >
+                    Private
+                  </button>
+                </div>
+              </div>
+
               <div className="cw-inline-actions">
                 <button className="cw-btn-success" type="submit" disabled={creating}>
                   {creating ? 'Creating...' : 'Create'}

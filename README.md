@@ -72,6 +72,18 @@ docker-compose up -d
 # Backend: http://localhost:8080
 ```
 
+### Docker Change Sync (Important)
+
+- If you run development compose (`docker-compose.dev.yml`), backend source is mounted as a volume and hot reload is enabled, so code changes are reflected automatically.
+- If you run standard compose (`docker-compose.yml`), backend runs from a built image, so after backend code changes you must rebuild and restart.
+- Dev backend dependencies are baked into `docker/Dockerfile.backend.dev`, so startup does not install Alpine packages on every `up`.
+
+Rebuild command for standard compose:
+
+```bash
+docker-compose up -d --build backend
+```
+
 ### Option 2: Manual Setup
 
 **Backend:**

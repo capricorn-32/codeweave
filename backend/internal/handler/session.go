@@ -53,6 +53,15 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 		return
 	}
 
+	// TODO: This is a temporary solution to create a default file for the session.
+	//  	 We should allow users to create files themselves in the future.
+	_, err = h.fileService.CreateFile(c.Request.Context(), session.ID, "main.cpp", "cpp")
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
 	c.JSON(http.StatusCreated, session)
 }
 

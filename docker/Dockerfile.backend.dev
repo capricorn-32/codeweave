@@ -1,0 +1,11 @@
+FROM golang:1.21-alpine
+
+WORKDIR /app/backend
+
+ENV PATH="/go/bin:${PATH}"
+
+# Install build/runtime tools once at image build time.
+RUN apk add --no-cache build-base gcc musl-dev git python3 make \
+	&& go install github.com/cosmtrek/air@v1.49.0
+
+CMD ["/go/bin/air", "-c", ".air.toml"]

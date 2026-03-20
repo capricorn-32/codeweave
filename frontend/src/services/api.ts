@@ -74,8 +74,8 @@ export const apiService = {
   },
 
   // Sessions
-  createSession: (name: string, description: string) =>
-    client.post<Session>('/sessions', { name, description }),
+  createSession: (name: string, description: string, isPublic = true) =>
+    client.post<Session>('/sessions', { name, description, is_public: isPublic }),
   
   listSessions: () =>
     client.get<Session[]>('/sessions'),

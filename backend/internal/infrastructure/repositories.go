@@ -6,6 +6,8 @@ import (
 
 	"github.com/codeweave/backend/internal/domain"
 	apperrors "github.com/codeweave/backend/pkg/errors"
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 )
 
 // UserRepository implements domain.UserRepository
@@ -27,7 +29,8 @@ func (r *UserRepository) Create(ctx context.Context, user *domain.User) error {
 
 	_, err := r.db.ExecContext(ctx, query, user.ID, user.Email, user.Username, user.PasswordHash, user.AvatarURL)
 	if err != nil {
-		if err.Error() == "pq: duplicate key value violates unique constraint \"users_email_key\"" {
+		pqErr := pq.As(err, pqerror.UniqueViolation)
+		if pqErr != nil {
 			return apperrors.NewConflictError("email already registered")
 		}
 		return apperrors.NewInternalError("failed to create user", err)
