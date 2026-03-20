@@ -45,19 +45,67 @@ const LandingPage: React.FC = () => {
           <div className="cw-stage-code">
             <div>
               <span className="cw-code-line-no">01</span>
-              <span className="cw-code-line">func broadcastUpdate(room string, payload []byte) error {'{'}</span>
+              <span className="cw-code-line">
+                <span className="cw-code-kw">func</span>{' '}
+                <span className="cw-code-fn">broadcastUpdate</span>
+                (<span className="cw-code-var">room</span>{' '}
+                <span className="cw-code-type">string</span>, <span className="cw-code-var">payload</span>{' '}
+                <span className="cw-code-type">[]byte</span>){' '}
+                <span className="cw-code-type">error</span>{' '}
+                <span className="cw-code-op">{'{'}</span>
+              </span>
             </div>
             <div>
               <span className="cw-code-line-no">02</span>
-              <span className="cw-code-line">  if len(payload) == 0 {'{'} return ErrEmptyPayload {'}'}</span>
+              <span className="cw-code-line">
+                {'  '}<span className="cw-code-kw">if</span>{' '}
+                <span className="cw-code-call">len</span>(<span className="cw-code-var">payload</span>){' '}
+                <span className="cw-code-op">==</span>{' '}
+                <span className="cw-code-num">0</span>{' '}
+                <span className="cw-code-op">{'{'}</span>
+              </span>
             </div>
             <div>
               <span className="cw-code-line-no">03</span>
-              <span className="cw-code-line">  return hub.Publish(room, payload)</span>
+              <span className="cw-code-line">
+                {'    '}<span className="cw-code-kw">return</span>{' '}
+                <span className="cw-code-err">ErrEmptyPayload</span>
+              </span>
             </div>
             <div>
               <span className="cw-code-line-no">04</span>
-              <span className="cw-code-line">{'}'}</span>
+              <span className="cw-code-line">
+                {'  '}<span className="cw-code-op">{'}'}</span>
+              </span>
+            </div>
+            <div>
+              <span className="cw-code-line-no">05</span>
+              <span className="cw-code-line">
+                {'  '}<span className="cw-code-kw">return</span>{' '}
+                <span className="cw-code-var">hub</span>.
+                <span className="cw-code-call">Publish</span>
+                (<span className="cw-code-var">room</span>, <span className="cw-code-var">payload</span>)
+              </span>
+            </div>
+            <div>
+              <span className="cw-code-line-no">06</span>
+              <span className="cw-code-line"><span className="cw-code-op">{'}'}</span></span>
+            </div>
+            <div>
+              <span className="cw-code-line-no">07</span>
+              <span className="cw-code-line">
+                <span className="cw-code-kw">var</span>{' '}
+                <span className="cw-code-var">publishErr</span>{' '}
+                <span className="cw-code-type">error</span>
+              </span>
+            </div>
+            <div>
+              <span className="cw-code-line-no">08</span>
+              <span className="cw-code-line">
+                <span className="cw-code-var">_</span>{' '}
+                <span className="cw-code-op">=</span>{' '}
+                <span className="cw-code-var">publishErr</span>
+              </span>
             </div>
           </div>
           <div className="cw-stage-foot">
