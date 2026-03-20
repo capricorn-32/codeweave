@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiService } from '../services/api';
 
 const isJwtExpired = (token: string): boolean => {
@@ -27,9 +27,16 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [connected, setConnected] = useState(false);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+  const closedByEffectRef = useRef(false);
 
   useEffect(() => {
-    if (!sessionId || !token) return;
+    if (!sessionId || !token) {
+      setConnected(false);
+      return;
+    }
+
     if (isJwtExpired(token)) {
       setConnected(false);
       return;
@@ -38,16 +45,44 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
     let isActive = true;
     let ws: WebSocket | null = null;
 
-    // Delay connection so React StrictMode's transient first mount can clean up
-    // before the socket is opened, avoiding interrupted-load noise in dev.
-    const connectTimer = window.setTimeout(() => {
-      if (!isActive) return;
+    const clearReconnectTimer = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (!isActive || closedByEffectRef.current) {
+        return;
+      }
+
+      clearReconnectTimer();
+      const attempt = reconnectAttemptsRef.current;
+      const backoffMs = Math.min(5000, 400 * Math.pow(2, attempt));
+
+      reconnectTimerRef.current = window.setTimeout(() => {
+        if (!isActive || closedByEffectRef.current) {
+          return;
+        }
+
+        reconnectAttemptsRef.current = Math.min(reconnectAttemptsRef.current + 1, 8);
+        connect();
+      }, backoffMs);
+    };
+
+    const connect = () => {
+      if (!isActive || closedByEffectRef.current) {
+        return;
+      }
 
       const wsUrl = toBrowserCompatibleWsUrl(apiService.websocketUrl(sessionId, token, username));
       ws = new WebSocket(wsUrl);
+      setSocket(ws);
 
       ws.onopen = () => {
         if (!isActive) return;
+        reconnectAttemptsRef.current = 0;
         setConnected(true);
       };
 
@@ -64,23 +99,32 @@ export const useWebSocket = (sessionId: string, token: string | null, username?:
       ws.onclose = () => {
         if (!isActive) return;
         setConnected(false);
+        scheduleReconnect();
       };
 
       ws.onerror = () => {
         if (!isActive) return;
         setConnected(false);
       };
+    };
 
-      setSocket(ws);
+    closedByEffectRef.current = false;
+    reconnectAttemptsRef.current = 0;
+
+    // Delay first connect to avoid StrictMode mount/unmount noise in dev.
+    reconnectTimerRef.current = window.setTimeout(() => {
+      connect();
     }, 50);
 
     return () => {
       isActive = false;
-      window.clearTimeout(connectTimer);
+      closedByEffectRef.current = true;
+      clearReconnectTimer();
       setConnected(false);
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close();
       }
+      setSocket(null);
     };
   }, [sessionId, token, username]);
 

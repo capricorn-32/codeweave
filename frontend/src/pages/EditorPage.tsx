@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { apiService, File, Collaborator } from '../services/api';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -7,6 +7,32 @@ import { getApiErrorMessage } from '../services/api';
 import CodeEditor from '../components/CodeEditor';
 import OutputPanel from '../components/OutputPanel';
 import CollaboratorList from '../components/CollaboratorList';
+
+interface WSMessage {
+  type: string;
+  session_id: string;
+  file_id?: string;
+  user_id: string;
+  username: string;
+  data: unknown;
+  timestamp: string;
+}
+
+interface RemoteCursor {
+  userId: string;
+  username: string;
+  line: number;
+  column: number;
+}
+
+interface ChatMessage {
+  id: string;
+  userId: string;
+  username: string;
+  text: string;
+  timestamp: string;
+  own: boolean;
+}
 
 const EditorPage: React.FC = () => {
   const navigate = useNavigate();
@@ -24,8 +50,13 @@ const EditorPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [remoteCursors, setRemoteCursors] = useState<RemoteCursor[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
+  const [connectedUserIds, setConnectedUserIds] = useState<string[]>([]);
+  const cursorDebounceRef = useRef<number | null>(null);
 
-  const { connected, send } = useWebSocket(sessionId || '', accessToken, user?.username);
+  const { connected, messages, send } = useWebSocket(sessionId || '', accessToken, user?.username);
 
   const loadFile = useCallback(async () => {
     try {
@@ -64,6 +95,22 @@ const EditorPage: React.FC = () => {
     }
   }, [sessionId]);
 
+  const loadPresence = useCallback(async () => {
+    if (!sessionId) {
+      setConnectedUserIds([]);
+      return;
+    }
+
+    try {
+      const response = await apiService.getSessionPresence(sessionId);
+      const online = (response.data?.users || []).map((presenceUser) => presenceUser.user_id);
+      setConnectedUserIds(online);
+    } catch (err) {
+      console.error('Error loading presence:', err);
+      setConnectedUserIds([]);
+    }
+  }, [sessionId]);
+
   useEffect(() => {
     if (sessionId) {
       loadFile().catch((err) => {
@@ -72,12 +119,123 @@ const EditorPage: React.FC = () => {
       loadCollaborators().catch((err) => {
         console.error('Uncaught error in loadCollaborators:', err);
       });
+      loadPresence().catch((err) => {
+        console.error('Uncaught error in loadPresence:', err);
+      });
     }
-  }, [sessionId, loadFile, loadCollaborators]);
+  }, [sessionId, loadFile, loadCollaborators, loadPresence]);
 
   useEffect(() => {
     setStatusMessage(connected ? 'Live collaboration connected' : 'Offline mode');
   }, [connected]);
+
+  useEffect(() => {
+    if (!sessionId || !messages.length) {
+      return;
+    }
+
+    const message = messages[messages.length - 1] as WSMessage;
+    if (!message?.type) {
+      return;
+    }
+
+    if (message.type === 'code_update') {
+      if (message.user_id === user?.id) {
+        return;
+      }
+
+      if (message.file_id && currentFile?.id && message.file_id !== currentFile.id) {
+        return;
+      }
+
+      const payload = message.data as { content?: string };
+      if (typeof payload?.content === 'string') {
+        setCode(payload.content);
+        setCurrentFile((prev) => {
+          if (!prev) {
+            return prev;
+          }
+
+          return {
+            ...prev,
+            content: payload.content as string,
+          };
+        });
+      }
+      return;
+    }
+
+    if (message.type === 'cursor_update') {
+      if (message.user_id === user?.id) {
+        return;
+      }
+
+      const payload = message.data as { line?: number; column?: number };
+      if (typeof payload?.line !== 'number' || typeof payload?.column !== 'number') {
+        return;
+      }
+
+      const line = payload.line;
+      const column = payload.column;
+
+      setRemoteCursors((prev) => {
+        const withoutUser = prev.filter((cursor) => cursor.userId !== message.user_id);
+        return [
+          ...withoutUser,
+          {
+            userId: message.user_id,
+            username: message.username,
+            line,
+            column,
+          },
+        ];
+      });
+      return;
+    }
+
+    if (message.type === 'chat_message') {
+      const payload = message.data as { text?: string };
+      if (typeof payload?.text !== 'string' || payload.text.trim() === '') {
+        return;
+      }
+
+      const text = payload.text;
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `${message.user_id}-${message.timestamp}`,
+          userId: message.user_id,
+          username: message.username,
+          text,
+          timestamp: message.timestamp,
+          own: message.user_id === user?.id,
+        },
+      ]);
+      return;
+    }
+
+    if (message.type === 'join' || message.type === 'leave') {
+      if (message.type === 'join') {
+        setConnectedUserIds((prev) => {
+          if (prev.includes(message.user_id)) {
+            return prev;
+          }
+
+          return [...prev, message.user_id];
+        });
+      }
+
+      if (message.type === 'leave') {
+        setRemoteCursors((prev) => prev.filter((cursor) => cursor.userId !== message.user_id));
+        setConnectedUserIds((prev) => prev.filter((id) => id !== message.user_id));
+      }
+
+      loadCollaborators().catch((err) => {
+        console.error('Failed to refresh collaborators after socket event:', err);
+      });
+    }
+  }, [messages, sessionId, user?.id, currentFile?.id, loadCollaborators]);
 
   const handleCodeChange = (newCode: string) => {
     setCode(newCode);
@@ -101,6 +259,88 @@ const EditorPage: React.FC = () => {
         console.error('Failed to send code update via WebSocket:', err);
       }
     }
+  };
+
+  const handleCursorChange = (line: number, column: number) => {
+    if (!connected || !currentFile || !user?.id) {
+      return;
+    }
+
+    if (cursorDebounceRef.current !== null) {
+      window.clearTimeout(cursorDebounceRef.current);
+    }
+
+    cursorDebounceRef.current = window.setTimeout(() => {
+      send({
+        type: 'cursor_update',
+        session_id: sessionId,
+        file_id: currentFile.id,
+        user_id: user.id,
+        username: user.username,
+        timestamp: new Date().toISOString(),
+        data: {
+          line,
+          column,
+        },
+      });
+      cursorDebounceRef.current = null;
+    }, 45);
+  };
+
+  useEffect(() => {
+    if (!user?.id) {
+      return;
+    }
+
+    if (connected) {
+      setConnectedUserIds((prev) => (prev.includes(user.id) ? prev : [...prev, user.id]));
+    } else {
+      setConnectedUserIds((prev) => prev.filter((id) => id !== user.id));
+    }
+  }, [connected, user?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (cursorDebounceRef.current !== null) {
+        window.clearTimeout(cursorDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const handleSendChat = () => {
+    if (!connected || !user?.id) {
+      return;
+    }
+
+    const text = chatDraft.trim();
+    if (!text) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    send({
+      type: 'chat_message',
+      session_id: sessionId,
+      file_id: currentFile?.id,
+      user_id: user.id,
+      username: user.username,
+      timestamp: now,
+      data: { text },
+    });
+
+    // Hub does not echo messages to sender, so append optimistic local message.
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: `${user.id}-${now}`,
+        userId: user.id,
+        username: user.username,
+        text,
+        timestamp: now,
+        own: true,
+      },
+    ]);
+    setChatDraft('');
   };
 
   const handleCompile = async () => {
@@ -251,7 +491,42 @@ const EditorPage: React.FC = () => {
               </div>
             </div>
           )}
-          <CollaboratorList collaborators={collaborators} />
+          <CollaboratorList collaborators={collaborators} onlineUserIds={connectedUserIds} />
+          <div className="cw-chat-card">
+            <div className="cw-section-title">Live Chat</div>
+            <div className="cw-chat-list">
+              {chatMessages.length === 0 && <div className="cw-muted">No messages yet.</div>}
+              {chatMessages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`cw-chat-item ${message.own ? 'own' : ''}`}
+                >
+                  <div className="cw-chat-item-head">
+                    <strong>{message.username}</strong>
+                    <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                  <div className="cw-chat-item-text">{message.text}</div>
+                </div>
+              ))}
+            </div>
+            <div className="cw-chat-compose">
+              <input
+                value={chatDraft}
+                onChange={(event) => setChatDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    handleSendChat();
+                  }
+                }}
+                placeholder={connected ? 'Send a message...' : 'Connect to chat'}
+                disabled={!connected}
+              />
+              <button className="cw-btn-primary" onClick={handleSendChat} disabled={!connected || !chatDraft.trim()}>
+                Send
+              </button>
+            </div>
+          </div>
         </aside>
 
         <main className="cw-editor-main">
@@ -260,6 +535,8 @@ const EditorPage: React.FC = () => {
               language={currentFile?.language === 'python' ? 'python' : 'cpp'}
               code={code}
               onChange={handleCodeChange}
+              onCursorChange={handleCursorChange}
+              remoteCursors={remoteCursors}
               onCompile={handleCompile}
               onExecute={handleExecute}
               compiling={compiling}

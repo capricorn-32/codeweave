@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/codeweave/backend/internal/domain"
+	"github.com/codeweave/backend/internal/infrastructure"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
 )
@@ -13,10 +14,11 @@ import (
 type SessionHandler struct {
 	sessionService domain.SessionService
 	fileService    domain.FileService
+	wsHub          *infrastructure.WebSocketHub
 }
 
-func NewSessionHandler(sessionService domain.SessionService, fileService domain.FileService) *SessionHandler {
-	return &SessionHandler{sessionService: sessionService, fileService: fileService}
+func NewSessionHandler(sessionService domain.SessionService, fileService domain.FileService, wsHub *infrastructure.WebSocketHub) *SessionHandler {
+	return &SessionHandler{sessionService: sessionService, fileService: fileService, wsHub: wsHub}
 }
 
 type CreateSessionRequest struct {
@@ -38,6 +40,11 @@ type CollaboratorResponse struct {
 	AvatarURL string `json:"avatar_url,omitempty"`
 	Role      string `json:"role"`
 	JoinedAt  string `json:"joined_at"`
+}
+
+type PresenceResponse struct {
+	ConnectedCount int                           `json:"connected_count"`
+	Users          []infrastructure.PresenceUser `json:"users"`
 }
 
 func (h *SessionHandler) CreateSession(c *gin.Context) {
@@ -226,4 +233,49 @@ func (h *SessionHandler) GetCollaborators(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, responses)
+}
+
+func (h *SessionHandler) ListSessionPresence(c *gin.Context) {
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	sessions, err := h.sessionService.ListSessions(c.Request.Context(), userID, 100, 0)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	snapshot := h.wsHub.PresenceSnapshot()
+	response := make(map[string]PresenceResponse, len(sessions))
+	for _, session := range sessions {
+		users := snapshot[session.ID]
+		if users == nil {
+			users = []infrastructure.PresenceUser{}
+		}
+
+		response[session.ID] = PresenceResponse{
+			ConnectedCount: len(users),
+			Users:          users,
+		}
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
+func (h *SessionHandler) GetSessionPresence(c *gin.Context) {
+	sessionID := c.Param("id")
+	if sessionID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
+		return
+	}
+
+	users := h.wsHub.SessionPresence(sessionID)
+	c.JSON(http.StatusOK, PresenceResponse{
+		ConnectedCount: len(users),
+		Users:          users,
+	})
 }

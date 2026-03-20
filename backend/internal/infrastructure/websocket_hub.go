@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"encoding/json"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,11 @@ type wsEnvelope struct {
 	SessionID string
 	Payload   domain.WSMessage
 	Sender    *WSClient
+}
+
+type PresenceUser struct {
+	UserID   string `json:"user_id"`
+	Username string `json:"username"`
 }
 
 type WebSocketHub struct {
@@ -135,6 +141,62 @@ func (h *WebSocketHub) removeClient(client *WSClient) {
 	}
 }
 
+func (h *WebSocketHub) SessionPresence(sessionID string) []PresenceUser {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	sessionClients, ok := h.clients[sessionID]
+	if !ok {
+		return []PresenceUser{}
+	}
+
+	usersByID := make(map[string]PresenceUser)
+	for client := range sessionClients {
+		if client.UserID == "" {
+			continue
+		}
+		usersByID[client.UserID] = PresenceUser{
+			UserID:   client.UserID,
+			Username: client.Username,
+		}
+	}
+
+	result := make([]PresenceUser, 0, len(usersByID))
+	for _, user := range usersByID {
+		result = append(result, user)
+	}
+
+	return result
+}
+
+func (h *WebSocketHub) PresenceSnapshot() map[string][]PresenceUser {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	snapshot := make(map[string][]PresenceUser, len(h.clients))
+	for sessionID, sessionClients := range h.clients {
+		usersByID := make(map[string]PresenceUser)
+		for client := range sessionClients {
+			if client.UserID == "" {
+				continue
+			}
+			usersByID[client.UserID] = PresenceUser{
+				UserID:   client.UserID,
+				Username: client.Username,
+			}
+		}
+
+		users := make([]PresenceUser, 0, len(usersByID))
+		for _, user := range usersByID {
+			users = append(users, user)
+		}
+
+		snapshot[sessionID] = users
+	}
+
+	return snapshot
+}
+
 func (c *WSClient) ReadPump() {
 	defer func() {
 		c.Hub.unregister <- c
@@ -161,15 +223,12 @@ func (c *WSClient) ReadPump() {
 			continue
 		}
 
-		msg.SessionID = c.SessionID
-		msg.UserID = c.UserID
-		if msg.Username == "" {
-			msg.Username = c.Username
+		normalized, ok := normalizeInboundMessage(msg, c)
+		if !ok {
+			continue
 		}
-		if msg.Timestamp.IsZero() {
-			msg.Timestamp = time.Now().UTC()
-		}
-		c.Hub.Publish(c.SessionID, msg, c)
+
+		c.Hub.Publish(c.SessionID, normalized, c)
 	}
 }
 
@@ -206,4 +265,129 @@ func mustMarshal(msg domain.WSMessage) []byte {
 		return []byte(`{"type":"error","data":"marshal_failure"}`)
 	}
 	return b
+}
+
+func normalizeInboundMessage(msg domain.WSMessage, client *WSClient) (domain.WSMessage, bool) {
+	normalized := domain.WSMessage{
+		Type:      msg.Type,
+		SessionID: client.SessionID,
+		FileID:    msg.FileID,
+		UserID:    client.UserID,
+		Username:  client.Username,
+		Timestamp: time.Now().UTC(),
+	}
+
+	switch msg.Type {
+	case "code_update":
+		content, ok := extractCodeContent(msg.Data)
+		if !ok {
+			return domain.WSMessage{}, false
+		}
+		normalized.Data = map[string]interface{}{"content": content}
+		return normalized, true
+	case "cursor_update":
+		cursorData, ok := extractCursorData(msg.Data)
+		if !ok {
+			return domain.WSMessage{}, false
+		}
+		normalized.Data = cursorData
+		return normalized, true
+	case "chat_message":
+		text, ok := extractChatText(msg.Data)
+		if !ok {
+			return domain.WSMessage{}, false
+		}
+		normalized.Data = map[string]interface{}{"text": text}
+		return normalized, true
+	default:
+		return domain.WSMessage{}, false
+	}
+}
+
+func extractCodeContent(data interface{}) (string, bool) {
+	payload, ok := data.(map[string]interface{})
+	if !ok {
+		return "", false
+	}
+
+	content, ok := payload["content"].(string)
+	if !ok {
+		return "", false
+	}
+
+	if len(content) > defaultMaxSize {
+		return "", false
+	}
+
+	return content, true
+}
+
+func extractCursorData(data interface{}) (map[string]interface{}, bool) {
+	payload, ok := data.(map[string]interface{})
+	if !ok {
+		return nil, false
+	}
+
+	line, ok := toPositiveInt(payload["line"])
+	if !ok {
+		return nil, false
+	}
+
+	column, ok := toPositiveInt(payload["column"])
+	if !ok {
+		return nil, false
+	}
+
+	selectionLine, hasSelectionLine := toPositiveInt(payload["selection_line"])
+	selectionColumn, hasSelectionColumn := toPositiveInt(payload["selection_column"])
+
+	normalized := map[string]interface{}{
+		"line":   line,
+		"column": column,
+	}
+
+	if hasSelectionLine {
+		normalized["selection_line"] = selectionLine
+	}
+	if hasSelectionColumn {
+		normalized["selection_column"] = selectionColumn
+	}
+
+	return normalized, true
+}
+
+func extractChatText(data interface{}) (string, bool) {
+	payload, ok := data.(map[string]interface{})
+	if !ok {
+		return "", false
+	}
+
+	rawText, ok := payload["text"].(string)
+	if !ok {
+		return "", false
+	}
+
+	text := strings.TrimSpace(rawText)
+	if text == "" || len(text) > 2000 {
+		return "", false
+	}
+
+	return text, true
+}
+
+func toPositiveInt(value interface{}) (int, bool) {
+	switch n := value.(type) {
+	case float64:
+		if n < 1 {
+			return 0, false
+		}
+		return int(n), true
+	case int:
+		if n < 1 {
+			return 0, false
+		}
+		return n, true
+	default:
+		return 0, false
+	}
 }

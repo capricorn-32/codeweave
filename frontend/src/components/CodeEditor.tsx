@@ -1,10 +1,19 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import Editor from '@monaco-editor/react';
 
+interface RemoteCursor {
+  userId: string;
+  username: string;
+  line: number;
+  column: number;
+}
+
 interface CodeEditorProps {
   language: string;
   code: string;
   onChange: (code: string) => void;
+  onCursorChange: (line: number, column: number) => void;
+  remoteCursors: RemoteCursor[];
   onCompile: () => void;
   onExecute: () => void;
   compiling: boolean;
@@ -15,6 +24,8 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
   language,
   code,
   onChange,
+  onCursorChange,
+  remoteCursors,
   onCompile,
   onExecute,
   compiling,
@@ -22,7 +33,27 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<any>(null);
+  const monacoRef = useRef<any>(null);
+  const decorationIdsRef = useRef<string[]>([]);
   const frameRef = useRef<number | null>(null);
+
+  const cursorColorClass = useCallback((userId: string) => {
+    const palette = [
+      'cw-remote-cursor-a',
+      'cw-remote-cursor-b',
+      'cw-remote-cursor-c',
+      'cw-remote-cursor-d',
+      'cw-remote-cursor-e',
+      'cw-remote-cursor-f',
+    ];
+
+    let hash = 0;
+    for (let i = 0; i < userId.length; i += 1) {
+      hash = (hash * 31 + userId.charCodeAt(i)) >>> 0;
+    }
+
+    return palette[hash % palette.length];
+  }, []);
 
   const scheduleLayout = useCallback(() => {
     if (frameRef.current !== null) {
@@ -54,10 +85,55 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
     };
   }, [scheduleLayout]);
 
-  const handleEditorMount = (editor: any) => {
+  const handleEditorMount = (editor: any, monaco: any) => {
     editorRef.current = editor;
+    monacoRef.current = monaco;
+
+    editor.onDidChangeCursorPosition((event: any) => {
+      const { lineNumber, column } = event.position;
+      onCursorChange(lineNumber, column);
+    });
+
     scheduleLayout();
   };
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    if (!editor || !monaco) {
+      return;
+    }
+
+    const model = editor.getModel();
+    if (!model) {
+      return;
+    }
+
+    const decorations = remoteCursors.map((cursor) => {
+      const safeLine = Math.min(Math.max(1, cursor.line), model.getLineCount());
+      const maxColumn = model.getLineMaxColumn(safeLine);
+      const safeColumn = Math.min(Math.max(1, cursor.column), maxColumn);
+      const colorClass = cursorColorClass(cursor.userId);
+
+      return {
+        range: new monaco.Range(safeLine, safeColumn, safeLine, safeColumn),
+        options: {
+          zIndex: 20,
+          hoverMessage: { value: `${cursor.username}` },
+          before: {
+            contentText: ' ',
+            inlineClassName: `cw-remote-caret ${colorClass}`,
+          },
+          after: {
+            contentText: ` ${cursor.username}`,
+            inlineClassName: `cw-remote-cursor-label ${colorClass}`,
+          },
+        },
+      };
+    });
+
+    decorationIdsRef.current = editor.deltaDecorations(decorationIdsRef.current, decorations);
+  }, [remoteCursors, cursorColorClass]);
 
   return (
     <div className="cw-editor-card" ref={containerRef}>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiService } from '../services/api';
 import { Session } from '../services/api';
+import { SessionPresence } from '../services/api';
 import { getApiErrorMessage } from '../services/api';
 
 const DashboardPage: React.FC = () => {
@@ -9,6 +10,7 @@ const DashboardPage: React.FC = () => {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [presenceBySession, setPresenceBySession] = useState<Record<string, SessionPresence>>({});
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isPublic, setIsPublic] = useState(false);
@@ -25,6 +27,13 @@ const DashboardPage: React.FC = () => {
       setError('');
       const response = await apiService.listSessions();
       setSessions(Array.isArray(response.data) ? response.data : []);
+
+      try {
+        const presenceResponse = await apiService.listSessionPresence();
+        setPresenceBySession(presenceResponse.data || {});
+      } catch {
+        setPresenceBySession({});
+      }
     } catch (err: any) {
       setError(getApiErrorMessage(err, 'Failed to load sessions'));
       setSessions([]);
@@ -124,6 +133,9 @@ const DashboardPage: React.FC = () => {
                 <p>{session.description || 'No description provided.'}</p>
                 <div className="cw-session-meta">
                   <span>{session.is_public ? 'Public' : 'Private'}</span>
+                  <span>{presenceBySession[session.id]?.connected_count || 0} connected</span>
+                </div>
+                <div className="cw-session-meta">
                   <span>{formatDate(session.created_at)}</span>
                 </div>
                 <div className="cw-session-actions">

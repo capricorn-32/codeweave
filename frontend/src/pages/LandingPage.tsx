@@ -40,14 +40,14 @@ const LandingPage: React.FC = () => {
             <span className="cw-stage-dot" />
             <span className="cw-stage-dot" />
             <span className="cw-stage-dot" />
-            <p>Session: backend-architecture-review</p>
+            <p>Session: architecture-review</p>
           </div>
           <div className="cw-stage-code">
             <div>
               <span className="cw-code-line-no">01</span>
               <span className="cw-code-line">
                 <span className="cw-code-kw">func</span>{' '}
-                <span className="cw-code-fn">broadcastUpdate</span>
+                <span className="cw-code-fn">broadcast</span>
                 (<span className="cw-code-var">room</span>{' '}
                 <span className="cw-code-type">string</span>, <span className="cw-code-var">payload</span>{' '}
                 <span className="cw-code-type">[]byte</span>){' '}

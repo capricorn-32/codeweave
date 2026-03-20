@@ -57,7 +57,7 @@ func main() {
 
 	// Initialize handlers
 	authHandler := handler.NewAuthHandler(userService, tokenMgr)
-	sessionHandler := handler.NewSessionHandler(sessionService, fileService)
+	sessionHandler := handler.NewSessionHandler(sessionService, fileService, wsHub)
 	fileHandler := handler.NewFileHandler(fileService)
 	compileHandler := handler.NewCompileHandler(compileService)
 	wsHandler := handler.NewWebSocketHandler(wsHub, tokenMgr)
@@ -98,7 +98,9 @@ func main() {
 		// Session routes
 		api.POST("/sessions", sessionHandler.CreateSession)
 		api.GET("/sessions", sessionHandler.ListSessions)
+		api.GET("/sessions/presence", sessionHandler.ListSessionPresence)
 		api.GET("/sessions/:id", sessionHandler.GetSession)
+		api.GET("/sessions/:id/presence", sessionHandler.GetSessionPresence)
 		api.PUT("/sessions/:id", sessionHandler.UpdateSession)
 		api.DELETE("/sessions/:id", sessionHandler.DeleteSession)
 		api.POST("/sessions/:id/collaborators", sessionHandler.AddCollaborator)

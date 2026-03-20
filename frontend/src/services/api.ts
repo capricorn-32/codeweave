@@ -1,8 +1,35 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/auth';
 
-const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8080/api/v1';
-const WS_BASE_URL = process.env.REACT_APP_WS_URL || 'http://localhost:8080';
+const API_URL_FALLBACK = 'http://localhost:8080/api/v1';
+const WS_URL_FALLBACK = 'http://localhost:8080';
+
+const resolveHostAwareUrl = (rawUrl: string): string => {
+  if (typeof window === 'undefined') {
+    return rawUrl;
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    const isLocalAlias = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (!isLocalAlias) {
+      return parsed.toString();
+    }
+
+    const pageHost = window.location.hostname;
+    if (!pageHost || pageHost === 'localhost' || pageHost === '127.0.0.1') {
+      return parsed.toString();
+    }
+
+    parsed.hostname = pageHost;
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+};
+
+const API_URL = resolveHostAwareUrl(process.env.REACT_APP_API_URL || API_URL_FALLBACK);
+const WS_BASE_URL = resolveHostAwareUrl(process.env.REACT_APP_WS_URL || WS_URL_FALLBACK);
 
 export interface Collaborator {
   id: string;
@@ -60,6 +87,16 @@ export interface CompileResponse {
   time: number;
 }
 
+export interface PresenceUser {
+  user_id: string;
+  username: string;
+}
+
+export interface SessionPresence {
+  connected_count: number;
+  users: PresenceUser[];
+}
+
 const client = axios.create({
   baseURL: API_URL,
 });
@@ -92,6 +129,12 @@ export const apiService = {
   
   getSession: (id: string) =>
     client.get<Session>(`/sessions/${id}`),
+
+  listSessionPresence: () =>
+    client.get<Record<string, SessionPresence>>('/sessions/presence'),
+
+  getSessionPresence: (id: string) =>
+    client.get<SessionPresence>(`/sessions/${id}/presence`),
   
   updateSession: (id: string, title: string, description: string) =>
     client.put(`/sessions/${id}`, { name: title, description }),
@@ -130,7 +173,7 @@ export const apiService = {
 
   // WebSocket URL builder for collaboration
   websocketUrl: (sessionId: string, token: string, username?: string) => {
-    const base = WS_BASE_URL.replace(/^http/, 'ws');
+    const base = WS_BASE_URL.replace(/^http/, 'ws').replace(/\/+$/, '');
     const encodedName = encodeURIComponent(username || 'anonymous');
     return `${base}/ws/${sessionId}?token=${encodeURIComponent(token)}&username=${encodedName}`;
   },
