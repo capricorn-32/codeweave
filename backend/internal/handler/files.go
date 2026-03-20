@@ -71,7 +71,7 @@ func (h *FileHandler) ListFiles(c *gin.Context) {
 
 // GetFile gets a file
 func (h *FileHandler) GetFile(c *gin.Context) {
-	fileID := c.Param("id")
+	fileID := c.Param("file_id")
 	if fileID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file ID is required"})
 		return
@@ -95,7 +95,7 @@ type UpdateFileRequest struct {
 
 // UpdateFile updates a file
 func (h *FileHandler) UpdateFile(c *gin.Context) {
-	fileID := c.Param("id")
+	fileID := c.Param("file_id")
 	if fileID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file ID is required"})
 		return
@@ -147,7 +147,7 @@ func (h *FileHandler) UpdateFile(c *gin.Context) {
 
 // DeleteFile deletes a file
 func (h *FileHandler) DeleteFile(c *gin.Context) {
-	fileID := c.Param("id")
+	fileID := c.Param("file_id")
 	if fileID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file ID is required"})
 		return
@@ -164,7 +164,7 @@ func (h *FileHandler) DeleteFile(c *gin.Context) {
 
 // GetFileVersions gets file versions
 func (h *FileHandler) GetFileVersions(c *gin.Context) {
-	fileID := c.Param("id")
+	fileID := c.Param("file_id")
 	if fileID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file ID is required"})
 		return

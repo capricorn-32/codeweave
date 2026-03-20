@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { apiService, File } from '../services/api';
+import { apiService, File, Collaborator } from '../services/api';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useAuthStore } from '../store/auth';
 import { getApiErrorMessage } from '../services/api';
@@ -13,12 +13,14 @@ const EditorPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const { user, accessToken } = useAuthStore();
   const [currentFile, setCurrentFile] = useState<File | null>(null);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [code, setCode] = useState('');
   const [stdout, setStdout] = useState('');
   const [stderr, setStderr] = useState('');
   const [compileOutput, setCompileOutput] = useState('');
   const [execTime, setExecTime] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
+  const [invalidAccessMessage, setInvalidAccessMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
   const [executing, setExecuting] = useState(false);
@@ -38,6 +40,12 @@ const EditorPage: React.FC = () => {
         setStatusMessage('No file found for this session');
       }
     } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setInvalidAccessMessage('This editor link is invalid or you do not have permission to access this session.');
+        setCurrentFile(null);
+        return;
+      }
+
       const errorMsg = getApiErrorMessage(err, 'Failed to load file');
       console.error('Error loading file:', err);
       setStatusMessage(errorMsg);
@@ -46,13 +54,26 @@ const EditorPage: React.FC = () => {
     }
   }, [sessionId]);
 
+  const loadCollaborators = useCallback(async () => {
+    try {
+      const response = await apiService.getCollaborators(sessionId || '');
+      setCollaborators(response.data);
+    } catch (err: any) {
+      console.error('Error loading collaborators:', err);
+      // Don't set status message for collaborator load failure
+    }
+  }, [sessionId]);
+
   useEffect(() => {
     if (sessionId) {
       loadFile().catch((err) => {
         console.error('Uncaught error in loadFile:', err);
       });
+      loadCollaborators().catch((err) => {
+        console.error('Uncaught error in loadCollaborators:', err);
+      });
     }
-  }, [sessionId, loadFile]);
+  }, [sessionId, loadFile, loadCollaborators]);
 
   useEffect(() => {
     setStatusMessage(connected ? 'Live collaboration connected' : 'Offline mode');
@@ -96,7 +117,11 @@ const EditorPage: React.FC = () => {
       setCompiling(true);
       setStdout('');
       setStderr('');
-      const response = await apiService.compile(fileToCompile.language as 'cpp' | 'python', codeToCompile);
+      const response = await apiService.compile(
+        sessionId || '',
+        fileToCompile.language as 'cpp' | 'python',
+        codeToCompile,
+      );
       setCompileOutput(response.data.output || response.data.error || 'No compiler output');
       setExecTime(response.data.time || 0);
     } catch (error: any) {
@@ -123,7 +148,11 @@ const EditorPage: React.FC = () => {
       setExecuting(true);
       setStdout('');
       setStderr('');
-      const response = await apiService.compile(fileToExecute.language as 'cpp' | 'python', codeToExecute);
+      const response = await apiService.compile(
+        sessionId || '',
+        fileToExecute.language as 'cpp' | 'python',
+        codeToExecute,
+      );
       if (response.data.success) {
         setStdout(response.data.output || 'Execution completed successfully');
         setStatusMessage('Execution successful');
@@ -149,16 +178,45 @@ const EditorPage: React.FC = () => {
     }
     
     try {
-      const response = await apiService.updateFile(currentFile.id, code);
+      const response = await apiService.updateFile(sessionId || '', currentFile.id, code);
       setCurrentFile(response.data);
       setStatusMessage('Saved successfully');
       console.log('File saved:', response.data);
     } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setInvalidAccessMessage('Your access to this session has been revoked.');
+        setCurrentFile(null);
+        return;
+      }
+
       const errorMsg = getApiErrorMessage(err, 'Failed to save file');
       console.error('Save failed:', err);
       setStatusMessage(errorMsg);
     }
   };
+
+  if (invalidAccessMessage) {
+    return (
+      <div className="cw-editor-page">
+        <div className="cw-editor-layout">
+          <main className="cw-editor-main" style={{ maxWidth: 760, margin: '3rem auto' }}>
+            <div className="cw-file-card">
+              <div className="cw-section-title">Invalid Link</div>
+              <h2 style={{ marginTop: '0.5rem' }}>You cannot open this editor</h2>
+              <p className="cw-muted" style={{ marginTop: '0.5rem', marginBottom: '1rem' }}>
+                {invalidAccessMessage}
+              </p>
+              <div className="cw-inline-actions">
+                <button className="cw-btn-primary" onClick={() => navigate('/dashboard')}>
+                  Go to Dashboard
+                </button>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="cw-editor-page">
@@ -193,7 +251,7 @@ const EditorPage: React.FC = () => {
               </div>
             </div>
           )}
-          <CollaboratorList collaborators={user ? [user] : []} />
+          <CollaboratorList collaborators={collaborators} />
         </aside>
 
         <main className="cw-editor-main">

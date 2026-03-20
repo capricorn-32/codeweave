@@ -1,10 +1,12 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/codeweave/backend/internal/domain"
+	"github.com/codeweave/backend/internal/infrastructure"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
 )
@@ -71,6 +73,54 @@ func CORSMiddleware() gin.HandlerFunc {
 
 func LoggingMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Next()
+	}
+}
+
+func SessionAccessMiddleware(sessionService *infrastructure.SessionService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userID := c.GetString("user_id")
+		if userID == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			c.Abort()
+			return
+		}
+
+		sessionID := c.Param("id")
+		if sessionID == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
+			c.Abort()
+			return
+		}
+
+		session, err := sessionService.GetSession(c.Request.Context(), sessionID)
+		if err != nil {
+			appErr := apperrors.GetAppError(err)
+			c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+			c.Abort()
+			return
+		}
+
+		fmt.Println(session.OwnerID, userID)
+
+		if session.OwnerID == userID || session.IsPublic {
+			c.Next()
+			return
+		}
+
+		if _, err := sessionService.GetCollaborator(c.Request.Context(), sessionID, userID); err != nil {
+			if appErr := apperrors.GetAppError(err); appErr.Code == http.StatusNotFound {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				c.Abort()
+				return
+			}
+
+			appErr := apperrors.GetAppError(err)
+			c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+			c.Abort()
+			return
+		}
+
 		c.Next()
 	}
 }

@@ -102,18 +102,23 @@ func main() {
 		api.PUT("/sessions/:id", sessionHandler.UpdateSession)
 		api.DELETE("/sessions/:id", sessionHandler.DeleteSession)
 		api.POST("/sessions/:id/collaborators", sessionHandler.AddCollaborator)
+		api.GET("/sessions/:id/collaborators", sessionHandler.GetCollaborators)
 
-		// File routes
-		api.POST("/sessions/:id/files", fileHandler.CreateFile)
-		api.GET("/sessions/:id/files", fileHandler.ListFiles)
-		api.GET("/files/:id", fileHandler.GetFile)
-		api.PUT("/files/:id", fileHandler.UpdateFile)
-		api.DELETE("/files/:id", fileHandler.DeleteFile)
-		api.GET("/files/:id/versions", fileHandler.GetFileVersions)
+		sessionGroup := api.Group("/sessions/:id")
+		sessionGroup.Use(middleware.SessionAccessMiddleware(sessionService))
+		{
+			// File routes
+			sessionGroup.POST("/files", fileHandler.CreateFile)
+			sessionGroup.GET("/files", fileHandler.ListFiles)
+			sessionGroup.GET("/files/:file_id", fileHandler.GetFile)
+			sessionGroup.PUT("/files/:file_id", fileHandler.UpdateFile)
+			sessionGroup.DELETE("/files/:file_id", fileHandler.DeleteFile)
+			sessionGroup.GET("/files/:file_id/versions", fileHandler.GetFileVersions)
 
-		// Compile routes
-		api.POST("/compile/cpp", compileHandler.CompileCpp)
-		api.POST("/compile/python", compileHandler.CompilePython)
+			// Compile routes
+			sessionGroup.POST("/compile/cpp", compileHandler.CompileCpp)
+			sessionGroup.POST("/compile/python", compileHandler.CompilePython)
+		}
 	}
 
 	// Create server

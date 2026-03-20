@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/codeweave/backend/internal/domain"
 	apperrors "github.com/codeweave/backend/pkg/errors"
@@ -26,6 +28,16 @@ type CreateSessionRequest struct {
 type AddCollaboratorRequest struct {
 	UserID string `json:"user_id" binding:"required"`
 	Role   string `json:"role" binding:"required"`
+}
+
+type CollaboratorResponse struct {
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	Username  string `json:"username"`
+	Email     string `json:"email"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	Role      string `json:"role"`
+	JoinedAt  string `json:"joined_at"`
 }
 
 func (h *SessionHandler) CreateSession(c *gin.Context) {
@@ -95,6 +107,17 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
 		return
 	}
+
+	userID := c.GetString("user_id")
+
+	fmt.Println(session.ID, userID)
+
+	if session.OwnerID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
+
+	// Check if the session is public or the user is a collaborator
 
 	c.JSON(http.StatusOK, session)
 }
@@ -167,4 +190,40 @@ func (h *SessionHandler) AddCollaborator(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"message": "collaborator added"})
+}
+
+func (h *SessionHandler) GetCollaborators(c *gin.Context) {
+	sessionID := c.Param("id")
+	if sessionID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
+		return
+	}
+
+	collaborators, err := h.sessionService.GetCollaborators(c.Request.Context(), sessionID)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	// Convert to response format with user details
+	responses := make([]CollaboratorResponse, 0, len(collaborators))
+	for _, collab := range collaborators {
+		user, err := h.sessionService.GetUserByID(c.Request.Context(), collab.UserID)
+		if err != nil {
+			// Skip this collaborator if user not found
+			continue
+		}
+		responses = append(responses, CollaboratorResponse{
+			ID:        collab.ID,
+			UserID:    collab.UserID,
+			Username:  user.Username,
+			Email:     user.Email,
+			AvatarURL: user.AvatarURL,
+			Role:      collab.Role,
+			JoinedAt:  collab.JoinedAt.Format(time.RFC3339),
+		})
+	}
+
+	c.JSON(http.StatusOK, responses)
 }

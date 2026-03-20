@@ -4,6 +4,16 @@ import { useAuthStore } from '../store/auth';
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8080/api/v1';
 const WS_BASE_URL = process.env.REACT_APP_WS_URL || 'http://localhost:8080';
 
+export interface Collaborator {
+  id: string;
+  user_id: string;
+  username: string;
+  email: string;
+  avatar_url?: string;
+  role: 'owner' | 'editor' | 'viewer';
+  joined_at: string;
+}
+
 export interface ApiErrorResponse {
   error?: string;
 }
@@ -92,6 +102,9 @@ export const apiService = {
   addCollaborator: (id: string, userId: string, role: 'owner' | 'editor' | 'viewer' = 'editor') =>
     client.post(`/sessions/${id}/collaborators`, { user_id: userId, role }),
 
+  getCollaborators: (id: string) =>
+    client.get<Collaborator[]>(`/sessions/${id}/collaborators`),
+
   // Files
   createFile: (sessionId: string, name: string, language: 'cpp' | 'python') =>
     client.post<File>(`/sessions/${sessionId}/files`, { name, language }),
@@ -99,20 +112,21 @@ export const apiService = {
   listFiles: (sessionId: string) =>
     client.get<File[]>(`/sessions/${sessionId}/files`),
   
-  getFile: (id: string) =>
-    client.get<File>(`/files/${id}`),
+  getFile: (sessionId: string, fileId: string) =>
+    client.get<File>(`/sessions/${sessionId}/files/${fileId}`),
   
-  updateFile: (id: string, content: string) =>
-    client.put(`/files/${id}`, { content }),
+  updateFile: (sessionId: string, fileId: string, content: string) =>
+    client.put(`/sessions/${sessionId}/files/${fileId}`, { content }),
   
-  deleteFile: (id: string) =>
-    client.delete(`/files/${id}`),
+  deleteFile: (sessionId: string, fileId: string) =>
+    client.delete(`/sessions/${sessionId}/files/${fileId}`),
 
-  listFileVersions: (id: string) => client.get(`/files/${id}/versions`),
+  listFileVersions: (sessionId: string, fileId: string) =>
+    client.get(`/sessions/${sessionId}/files/${fileId}/versions`),
 
   // Compilation & Execution
-  compile: (language: 'cpp' | 'python', code: string, input = '') =>
-    client.post<CompileResponse>(`/compile/${language}`, { language, code, input }),
+  compile: (sessionId: string, language: 'cpp' | 'python', code: string, input = '') =>
+    client.post<CompileResponse>(`/sessions/${sessionId}/compile/${language}`, { language, code, input }),
 
   // WebSocket URL builder for collaboration
   websocketUrl: (sessionId: string, token: string, username?: string) => {

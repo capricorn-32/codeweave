@@ -12,7 +12,7 @@
   --success: #2ea66f;
   --danger: #db5e5e;
   --radius: 10px;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 22px rgba(0, 0, 0, 0.22);
+  --shadow-card: 0 0.5px 1px rgba(0, 0, 0, 0.2), 0 3px 8px rgba(0, 0, 0, 0.12);
 }
 
 .cw-app-shell {
@@ -604,6 +604,14 @@
 .cw-collab-email {
   font-size: 0.73rem;
   color: var(--muted);
+}
+
+.cw-collab-role {
+  font-size: 0.65rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-top: 0.1rem;
 }
 
 .cw-editor-main {

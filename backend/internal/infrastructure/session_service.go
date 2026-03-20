@@ -124,3 +124,15 @@ func (s *SessionService) AddCollaborator(ctx context.Context, sessionID, userID,
 
 	return s.collabRepo.Add(ctx, collab)
 }
+
+func (s *SessionService) GetCollaborator(ctx context.Context, sessionID, userID string) (*domain.Collaborator, error) {
+	return s.collabRepo.GetBySessionAndUser(ctx, sessionID, userID)
+}
+
+func (s *SessionService) GetCollaborators(ctx context.Context, sessionID string) ([]*domain.Collaborator, error) {
+	return s.collabRepo.GetBySession(ctx, sessionID)
+}
+
+func (s *SessionService) GetUserByID(ctx context.Context, userID string) (*domain.User, error) {
+	return s.userRepo.GetByID(ctx, userID)
+}

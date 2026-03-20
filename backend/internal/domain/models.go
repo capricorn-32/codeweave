@@ -121,6 +121,8 @@ type SessionService interface {
 	UpdateSession(ctx context.Context, session *Session) error
 	DeleteSession(ctx context.Context, sessionID string) error
 	AddCollaborator(ctx context.Context, sessionID, userID, role string) error
+	GetCollaborators(ctx context.Context, sessionID string) ([]*Collaborator, error)
+	GetUserByID(ctx context.Context, userID string) (*User, error)
 }
 
 type FileService interface {
