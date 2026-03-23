@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiService } from '../services/api';
-import { Session } from '../services/api';
-import { SessionPresence } from '../services/api';
-import { getApiErrorMessage } from '../services/api';
+import { dashboardService } from '../features/dashboard/services/dashboard';
+import { Session, SessionPresence } from '../features/dashboard/types';
+import { getApiErrorMessage } from '../shared/utils/apiError';
 
 const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -25,11 +24,11 @@ const DashboardPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const response = await apiService.listSessions();
+      const response = await dashboardService.listSessions();
       setSessions(Array.isArray(response.data) ? response.data : []);
 
       try {
-        const presenceResponse = await apiService.listSessionPresence();
+        const presenceResponse = await dashboardService.listSessionPresence();
         setPresenceBySession(presenceResponse.data || {});
       } catch {
         setPresenceBySession({});
@@ -52,7 +51,7 @@ const DashboardPage: React.FC = () => {
     try {
       setCreating(true);
       setError('');
-      const response = await apiService.createSession(title, description, isPublic);
+      const response = await dashboardService.createSession(title, description, isPublic);
       setTitle('');
       setDescription('');
       setIsPublic(false);
@@ -67,7 +66,7 @@ const DashboardPage: React.FC = () => {
 
   const handleDeleteSession = async (id: string) => {
     try {
-      await apiService.deleteSession(id);
+      await dashboardService.deleteSession(id);
       await loadSessions();
     } catch (err: any) {
       setError(getApiErrorMessage(err, 'Failed to delete session'));

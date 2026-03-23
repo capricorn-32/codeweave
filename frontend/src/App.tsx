@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { useAuthStore } from './store/auth';
-import Navbar from './components/Navbar';
+import { useAuthStore } from './features/auth/store/authStore';
+import Navbar from './shared/components/Navbar';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
 import DashboardPage from './pages/DashboardPage';

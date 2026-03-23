@@ -1,39 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { apiService, File, Collaborator } from '../services/api';
-import { useWebSocket } from '../hooks/useWebSocket';
-import { useAuthStore } from '../store/auth';
-import { getApiErrorMessage } from '../services/api';
-import CodeEditor from '../components/CodeEditor';
-import OutputPanel from '../components/OutputPanel';
-import CollaboratorList from '../components/CollaboratorList';
+import { editorService, File, Collaborator } from '../features/editor/services/editor';
+import { useWebSocket } from '../features/editor/hooks/useWebSocket';
+import { useAuthStore } from '../features/auth/store/authStore';
+import { getApiErrorMessage } from '../shared/utils/apiError';
+import * as Y from 'yjs';
+import CodeEditor from '../features/editor/components/CodeEditor';
+import OutputPanel from '../features/editor/components/OutputPanel';
+import CollaboratorList from '../features/editor/components/CollaboratorList';
+import { WSMessage, RemoteCursor, ChatMessage } from '../features/editor/types';
 
-interface WSMessage {
-  type: string;
-  session_id: string;
-  file_id?: string;
-  client_id?: string;
-  user_id: string;
-  username: string;
-  data: unknown;
-  timestamp: string;
-}
+const uint8ToBase64 = (bytes: Uint8Array): string => {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const segment = bytes.subarray(i, i + chunk);
+    binary += String.fromCharCode(...segment);
+  }
+  return btoa(binary);
+};
 
-interface RemoteCursor {
-  participantId: string;
-  username: string;
-  line: number;
-  column: number;
-}
-
-interface ChatMessage {
-  id: string;
-  userId: string;
-  username: string;
-  text: string;
-  timestamp: string;
-  own: boolean;
-}
+const base64ToUint8 = (value: string): Uint8Array => {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+};
 
 const EditorPage: React.FC = () => {
   const navigate = useNavigate();
@@ -61,13 +55,16 @@ const EditorPage: React.FC = () => {
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveInFlightRef = useRef(false);
   const lastSavedCodeRef = useRef('');
+  const yDocRef = useRef<Y.Doc | null>(null);
+  const yTextRef = useRef<Y.Text | null>(null);
+  const pendingCRDTUpdatesRef = useRef<string[]>([]);
 
   const { connected, messages, send, clientId } = useWebSocket(sessionId || '', accessToken, user?.username);
 
   const loadFile = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await apiService.listFiles(sessionId || '');
+      const response = await editorService.listFiles(sessionId || '');
       // Get the single file for this session
       if (response.data && response.data.length > 0) {
         const file = response.data[0];
@@ -95,7 +92,7 @@ const EditorPage: React.FC = () => {
 
   const loadCollaborators = useCallback(async () => {
     try {
-      const response = await apiService.getCollaborators(sessionId || '');
+      const response = await editorService.getCollaborators(sessionId || '');
       setCollaborators(response.data);
     } catch (err: any) {
       console.error('Error loading collaborators:', err);
@@ -110,7 +107,7 @@ const EditorPage: React.FC = () => {
     }
 
     try {
-      const response = await apiService.getSessionPresence(sessionId);
+      const response = await editorService.getSessionPresence(sessionId);
       const online = (response.data?.users || []).map((presenceUser) => presenceUser.user_id);
       setConnectedUserIds(online);
     } catch (err) {
@@ -138,12 +135,109 @@ const EditorPage: React.FC = () => {
   }, [connected]);
 
   useEffect(() => {
+    if (!currentFile) {
+      return;
+    }
+
+    const doc = new Y.Doc();
+    const text = doc.getText('content');
+    text.insert(0, currentFile.content || '');
+
+    text.observe(() => {
+      const nextContent = text.toString();
+      setCode(nextContent);
+      setCurrentFile((prev) => {
+        if (!prev) {
+          return prev;
+        }
+
+        if (prev.content === nextContent) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          content: nextContent,
+        };
+      });
+      setHasUnsavedChanges(nextContent !== lastSavedCodeRef.current);
+    });
+
+    yDocRef.current = doc;
+    yTextRef.current = text;
+
+    if (pendingCRDTUpdatesRef.current.length > 0) {
+      for (const updateB64 of pendingCRDTUpdatesRef.current) {
+        try {
+          Y.applyUpdate(doc, base64ToUint8(updateB64), 'remote');
+        } catch (err) {
+          console.error('Failed applying buffered CRDT update:', err);
+        }
+      }
+      pendingCRDTUpdatesRef.current = [];
+    }
+
+    return () => {
+      yDocRef.current = null;
+      yTextRef.current = null;
+      doc.destroy();
+    };
+  }, [currentFile]);
+
+  useEffect(() => {
     if (!sessionId || !messages.length) {
       return;
     }
 
     const message = messages[messages.length - 1] as WSMessage;
     if (!message?.type) {
+      return;
+    }
+
+    if (message.type === 'crdt_sync') {
+      const payload = message.data as { updates?: string[] };
+      const updates = Array.isArray(payload?.updates) ? payload.updates : [];
+      if (!updates.length) {
+        return;
+      }
+
+      const doc = yDocRef.current;
+      if (!doc) {
+        pendingCRDTUpdatesRef.current.push(...updates);
+        return;
+      }
+
+      for (const updateB64 of updates) {
+        try {
+          Y.applyUpdate(doc, base64ToUint8(updateB64), 'remote');
+        } catch (err) {
+          console.error('Failed applying CRDT sync update:', err);
+        }
+      }
+      return;
+    }
+
+    if (message.type === 'crdt_update') {
+      if (message.client_id && message.client_id === clientId) {
+        return;
+      }
+
+      const payload = message.data as { update?: string };
+      if (typeof payload?.update !== 'string' || payload.update.trim() === '') {
+        return;
+      }
+
+      const doc = yDocRef.current;
+      if (!doc) {
+        pendingCRDTUpdatesRef.current.push(payload.update);
+        return;
+      }
+
+      try {
+        Y.applyUpdate(doc, base64ToUint8(payload.update), 'remote');
+      } catch (err) {
+        console.error('Failed applying CRDT update:', err);
+      }
       return;
     }
 
@@ -247,33 +341,67 @@ const EditorPage: React.FC = () => {
         console.error('Failed to refresh collaborators after socket event:', err);
       });
     }
-  }, [messages, sessionId, user?.id, currentFile?.id, loadCollaborators, clientId]);
+  }, [messages, sessionId, user?.id, currentFile, loadCollaborators, clientId]);
+
+  useEffect(() => {
+    const doc = yDocRef.current;
+    if (!doc || !connected || !user?.id || !sessionId) {
+      return;
+    }
+
+    const onUpdate = (update: Uint8Array, origin: unknown) => {
+      if (origin === 'remote') {
+        return;
+      }
+
+      if (!currentFile) {
+        return;
+      }
+
+      send({
+        type: 'crdt_update',
+        session_id: sessionId,
+        client_id: clientId,
+        file_id: currentFile.id,
+        user_id: user.id,
+        username: user.username,
+        timestamp: new Date().toISOString(),
+        data: {
+          update: uint8ToBase64(update),
+        },
+      });
+    };
+
+    doc.on('update', onUpdate);
+
+    return () => {
+      doc.off('update', onUpdate);
+    };
+  }, [connected, user?.id, user?.username, sessionId, clientId, currentFile, send]);
 
   const handleCodeChange = (newCode: string) => {
-    setCode(newCode);
-    if (!currentFile) return;
+    const doc = yDocRef.current;
+    const text = yTextRef.current;
 
-    setHasUnsavedChanges(newCode !== lastSavedCodeRef.current);
-    
-    setCurrentFile({ ...currentFile, content: newCode });
-
-    // Broadcast edit to collaborators
-    if (connected && user?.id) {
-      try {
-        send({
-          type: 'code_update',
-          session_id: sessionId,
-          client_id: clientId,
-          user_id: user.id,
-          file_id: currentFile.id,
-          username: user.username,
-          timestamp: new Date().toISOString(),
-          data: { content: newCode },
-        });
-      } catch (err) {
-        console.error('Failed to send code update via WebSocket:', err);
+    if (doc && text) {
+      const current = text.toString();
+      if (current === newCode) {
+        return;
       }
+
+      doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, newCode);
+      }, 'editor-input');
+      return;
     }
+
+    setCode(newCode);
+    if (!currentFile) {
+      return;
+    }
+    setHasUnsavedChanges(newCode !== lastSavedCodeRef.current);
+    setCurrentFile({ ...currentFile, content: newCode });
   };
 
   const handleCursorChange = (line: number, column: number) => {
@@ -378,7 +506,7 @@ const EditorPage: React.FC = () => {
       setCompiling(true);
       setStdout('');
       setStderr('');
-      const response = await apiService.compile(
+      const response = await editorService.compile(
         sessionId || '',
         fileToCompile.language as 'cpp' | 'python',
         codeToCompile,
@@ -409,7 +537,7 @@ const EditorPage: React.FC = () => {
       setExecuting(true);
       setStdout('');
       setStderr('');
-      const response = await apiService.compile(
+      const response = await editorService.compile(
         sessionId || '',
         fileToExecute.language as 'cpp' | 'python',
         codeToExecute,
@@ -451,7 +579,7 @@ const EditorPage: React.FC = () => {
     }
 
     try {
-      const response = await apiService.updateFile(sessionId || '', currentFile.id, code);
+      const response = await editorService.updateFile(sessionId || '', currentFile.id, code);
       setCurrentFile(response.data);
       lastSavedCodeRef.current = response.data.content;
       setHasUnsavedChanges(false);

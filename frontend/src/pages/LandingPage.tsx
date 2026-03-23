@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuthStore } from '../store/auth';
+import { useAuthStore } from '../features/auth/store/authStore';
 
 const LandingPage: React.FC = () => {
   const navigate = useNavigate();
