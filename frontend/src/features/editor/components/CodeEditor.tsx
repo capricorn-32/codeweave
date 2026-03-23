@@ -20,9 +20,7 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
   onChange,
   onCursorChange,
   remoteCursors,
-  onCompile,
   onExecute,
-  compiling,
   executing,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -134,13 +132,13 @@ const CodeEditor: React.FC<CodeEditorProps> = ({
       <div className="cw-editor-toolbar">
         <span className="cw-lang-chip">{language.toUpperCase()}</span>
         <div className="cw-editor-toolbar-actions">
-          <button
+          {/* <button
             onClick={onCompile}
             disabled={compiling}
             className="cw-btn-primary"
           >
             {compiling ? 'Compiling...' : 'Compile'}
-          </button>
+          </button> */}
           <button
             onClick={onExecute}
             disabled={executing}

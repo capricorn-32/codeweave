@@ -91,15 +91,43 @@ a {
     @apply flex items-center gap-2;
   }
 
-  .cw-user-pill {
-    @apply min-w-[200px] text-right rounded-full py-1 px-3 border border-line-default bg-bg-soft flex flex-col;
+  .cw-settings {
+    @apply relative;
   }
 
-  .cw-user-pill strong {
+  .cw-settings-trigger {
+    @apply h-9 w-9 inline-flex items-center justify-center rounded-lg border border-line-strong bg-bg-soft text-text-default cursor-pointer transition-all duration-120;
+  }
+
+  .cw-settings-trigger svg {
+    @apply w-[18px] h-[18px] fill-current;
+  }
+
+  .cw-settings-trigger:hover {
+    @apply bg-bg-hover;
+  }
+
+  .cw-settings-menu {
+    @apply absolute right-0 mt-2 w-56 rounded-xl border border-line-default bg-bg-elevated shadow-card p-1.5 z-50;
+  }
+
+  .cw-settings-item {
+    @apply w-full text-left border-none bg-transparent rounded-lg py-2 px-2.5 text-sm text-text-default cursor-pointer transition-all duration-120;
+  }
+
+  .cw-settings-item:hover {
+    @apply bg-bg-soft;
+  }
+
+  .cw-settings-user {
+    @apply mt-1 rounded-lg border border-line-default bg-bg-soft py-2 px-2.5 flex flex-col;
+  }
+
+  .cw-settings-user strong {
     @apply text-sm font-semibold text-text-default;
   }
 
-  .cw-user-pill span {
+  .cw-settings-user span {
     @apply text-xs text-text-muted;
   }
 
@@ -698,7 +726,6 @@ a {
     .cw-auth-art { @apply min-h-[110px]; }
     .cw-editor-layout { @apply grid-cols-1; }
     .cw-editor-main { @apply grid-rows-[minmax(360px,1fr)_235px]; }
-    .cw-user-pill { @apply min-w-0; }
   }
 
   @media (max-width: 760px) {

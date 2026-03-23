@@ -1,14 +1,48 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { IoSettingsSharp } from 'react-icons/io5';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../features/auth/store/authStore';
+
+const SettingsIcon = IoSettingsSharp as React.FC<React.SVGProps<SVGSVGElement>>;
 
 const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (!menuRef.current) return;
+      if (!menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleDocumentClick);
+    document.addEventListener('keydown', handleEscape);
+
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
 
   const handleLogout = async () => {
+    setMenuOpen(false);
     await logout();
     navigate('/login');
+  };
+
+  const handleCreateContent = () => {
+    setMenuOpen(false);
+    navigate('/dashboard');
   };
 
   return (
@@ -19,16 +53,33 @@ const Navbar: React.FC = () => {
           <span>CodeWeave</span>
         </button>
         <div className="cw-nav-actions">
-          <button className="cw-nav-ghost" onClick={() => navigate('/dashboard')}>
-            Sessions
-          </button>
-          <div className="cw-user-pill">
-            <strong>{user?.username}</strong>
-            <span>{user?.email}</span>
+          <div className="cw-settings" ref={menuRef}>
+            <button
+              type="button"
+              className="cw-settings-trigger"
+              onClick={() => setMenuOpen((previous) => !previous)}
+              aria-label="Open settings"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+            >
+              <SettingsIcon aria-hidden="true" focusable="false" />
+            </button>
+
+            {menuOpen ? (
+              <div className="cw-settings-menu" role="menu" aria-label="Settings menu">
+                <button type="button" role="menuitem" className="cw-settings-item" onClick={handleCreateContent}>
+                  Create Content
+                </button>
+                <button type="button" role="menuitem" className="cw-settings-item" onClick={handleLogout}>
+                  Sign out
+                </button>
+                <div className="cw-settings-user" role="note" aria-label="User info">
+                  <strong>{user?.username || 'Unknown user'}</strong>
+                  <span>{user?.email || 'No email available'}</span>
+                </div>
+              </div>
+            ) : null}
           </div>
-          <button onClick={handleLogout} className="cw-nav-danger">
-            Sign out
-          </button>
         </div>
       </div>
     </nav>
