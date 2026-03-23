@@ -6,6 +6,7 @@ import (
 	"github.com/codeweave/backend/internal/auth"
 	"github.com/codeweave/backend/internal/compiler"
 	"github.com/codeweave/backend/internal/config"
+	"github.com/codeweave/backend/internal/contest"
 	"github.com/codeweave/backend/internal/file"
 	"github.com/codeweave/backend/internal/middleware"
 	"github.com/codeweave/backend/internal/session"
@@ -22,6 +23,7 @@ func buildRouter(
 	sessionHandler *session.Handler,
 	fileHandler *file.FileHandler,
 	compileHandler *compiler.Handler,
+	contestHandler *contest.Handler,
 	wsHandler *websocket.Handler,
 ) *gin.Engine {
 	if !cfg.IsDevelopment() {
@@ -50,6 +52,14 @@ func buildRouter(
 	{
 		api.GET("/auth/me", userHandler.GetMe)
 		api.PUT("/auth/me", userHandler.UpdateMe)
+
+		api.POST("/contests", contestHandler.CreateContest)
+		api.DELETE("/contests/:id", contestHandler.DeleteContest)
+		api.GET("/contests/upcoming", contestHandler.ListUpcoming)
+		api.GET("/contests/ongoing", contestHandler.ListOngoing)
+		api.GET("/contests/mine", contestHandler.ListMine)
+		api.GET("/contests/:id", contestHandler.GetContest)
+		api.POST("/contests/:id/problems", contestHandler.CreateProblem)
 
 		api.POST("/sessions", sessionHandler.CreateSession)
 		api.GET("/sessions", sessionHandler.ListSessions)

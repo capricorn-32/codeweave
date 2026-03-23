@@ -76,10 +76,52 @@ func (db *Database) InitializeSchema(ctx context.Context) error {
 			created_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS contests (
+			id VARCHAR(36) PRIMARY KEY,
+			title VARCHAR(255) NOT NULL,
+			description TEXT,
+			owner_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			starts_at TIMESTAMP NOT NULL,
+			ends_at TIMESTAMP NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS contest_problems (
+			id VARCHAR(36) PRIMARY KEY,
+			contest_id VARCHAR(36) NOT NULL REFERENCES contests(id) ON DELETE CASCADE,
+			title VARCHAR(255) NOT NULL,
+			difficulty VARCHAR(20) NOT NULL,
+			statement TEXT NOT NULL,
+			constraints_json TEXT NOT NULL,
+			examples_json TEXT NOT NULL,
+			input_format TEXT NOT NULL DEFAULT '',
+			output_format TEXT NOT NULL DEFAULT '',
+			starter_code TEXT NOT NULL,
+			function_name VARCHAR(120) NOT NULL,
+			correct_solution TEXT NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`ALTER TABLE contest_problems ADD COLUMN IF NOT EXISTS input_format TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE contest_problems ADD COLUMN IF NOT EXISTS output_format TEXT NOT NULL DEFAULT ''`,
+		`CREATE TABLE IF NOT EXISTS contest_test_cases (
+			id VARCHAR(36) PRIMARY KEY,
+			problem_id VARCHAR(36) NOT NULL REFERENCES contest_problems(id) ON DELETE CASCADE,
+			case_type VARCHAR(20) NOT NULL,
+			order_index INT NOT NULL,
+			input_json TEXT NOT NULL,
+			expected_json TEXT NOT NULL,
+			explanation TEXT,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_files_session ON files(session_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_collaborators_session ON collaborators(session_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_contests_owner ON contests(owner_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_contests_time ON contests(starts_at, ends_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_contest_problems_contest ON contest_problems(contest_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_contest_test_cases_problem ON contest_test_cases(problem_id, case_type, order_index)`,
 	}
 
 	for _, stmt := range schemaStatements {

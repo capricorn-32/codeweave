@@ -12,6 +12,7 @@ import (
 	"github.com/codeweave/backend/internal/auth"
 	"github.com/codeweave/backend/internal/compiler"
 	"github.com/codeweave/backend/internal/config"
+	"github.com/codeweave/backend/internal/contest"
 	"github.com/codeweave/backend/internal/db"
 	"github.com/codeweave/backend/internal/file"
 	"github.com/codeweave/backend/internal/session"
@@ -41,6 +42,7 @@ func main() {
 	// Initialize repositories
 	userRepo := user.NewRepository(database)
 	sessionRepo := session.NewRepository(database)
+	contestRepo := contest.NewRepository(database)
 	fileRepo := file.NewRepository(database)
 	collabRepo := session.NewCollaboratorRepository(database)
 
@@ -50,6 +52,7 @@ func main() {
 	// Initialize services
 	userService := user.NewService(userRepo, tokenMgr)
 	sessionService := session.NewService(sessionRepo, collabRepo, userRepo)
+	contestService := contest.NewService(contestRepo)
 	fileService := file.NewService(fileRepo, sessionRepo)
 	compileService := compiler.NewService(
 		cfg.Compiler.CppTimeout,
@@ -61,6 +64,7 @@ func main() {
 	// Initialize handlers
 	authHandler := user.NewHandler(userService, tokenMgr)
 	sessionHandler := session.NewHandler(sessionService, fileService, wsHub)
+	contestHandler := contest.NewHandler(contestService)
 	fileHandler := file.NewHandler(fileService)
 	compileHandler := compiler.NewHandler(compileService)
 	wsHandler := websocket.NewHandler(wsHub, tokenMgr)
@@ -73,6 +77,7 @@ func main() {
 		sessionHandler,
 		fileHandler,
 		compileHandler,
+		contestHandler,
 		wsHandler,
 	)
 

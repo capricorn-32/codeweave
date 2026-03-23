@@ -1,0 +1,1081 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import Editor from '@monaco-editor/react';
+import { useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { mockContestProblems } from '../features/contest/data/mockContest';
+import { contestJudge } from '../features/contest/services/judge';
+import { contestService } from '../features/contest/services/contest';
+import { ContestProblem, ContestTestCase, ContestViewResponse, JudgeRunResult } from '../features/contest/types';
+
+const createId = (prefix: string): string => `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+const parseNumberArray = (value: string): number[] => {
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+    .map((entry) => Number(entry))
+    .filter((entry) => !Number.isNaN(entry));
+};
+
+const formatNumberArray = (value: number[]): string => value.join(', ');
+
+const createEmptyTestCase = (kind: 'sample' | 'hidden'): ContestTestCase => ({
+  id: createId(kind),
+  input: [],
+  expected: [],
+  explanation: '',
+});
+
+const createEmptyProblem = (): ContestProblem => ({
+  id: createId('problem'),
+  title: 'Untitled Problem',
+  difficulty: 'Easy',
+  statement: 'Describe the problem statement here.',
+  inputFormat: 'Describe the input format.',
+  outputFormat: 'Describe the expected output format.',
+  constraints: ['Add at least one constraint'],
+  examples: [
+    {
+      input: 'nums = [1,2,3]',
+      output: '[1,4,9]',
+      explanation: 'Replace with a proper example.',
+    },
+  ],
+  starterCode: `function solve(nums) {
+  // Write your solution
+  return [];
+}`,
+  functionName: 'solve',
+  sampleTests: [createEmptyTestCase('sample')],
+  hiddenTests: [createEmptyTestCase('hidden')],
+});
+
+const toLocalDateTime = (date: Date): string => {
+  const yyyy = date.getFullYear();
+  const mm = `${date.getMonth() + 1}`.padStart(2, '0');
+  const dd = `${date.getDate()}`.padStart(2, '0');
+  const hh = `${date.getHours()}`.padStart(2, '0');
+  const min = `${date.getMinutes()}`.padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+};
+
+const fromLocalDateTime = (value: string): string => new Date(value).toISOString();
+
+const mapApiProblem = (raw: any): ContestProblem => {
+  const mapTest = (testCase: any): ContestTestCase => ({
+    id: testCase.id || createId('test'),
+    input: Array.isArray(testCase.input) ? testCase.input : [],
+    expected: Array.isArray(testCase.expected) ? testCase.expected : [],
+    explanation: testCase.explanation || '',
+    case_type: testCase.case_type,
+    order: testCase.order,
+  });
+
+  return {
+    id: raw.id,
+    contest_id: raw.contest_id,
+    title: raw.title,
+    difficulty: raw.difficulty || 'Easy',
+    statement: raw.statement || '',
+    inputFormat: raw.input_format || raw.inputFormat || '',
+    outputFormat: raw.output_format || raw.outputFormat || '',
+    constraints: Array.isArray(raw.constraints) ? raw.constraints : [],
+    examples: Array.isArray(raw.examples) ? raw.examples : [],
+    starterCode: raw.starter_code || raw.starterCode || '',
+    functionName: raw.function_name || raw.functionName || 'solve',
+    sampleTests: (raw.sample_tests || raw.sampleTests || []).map(mapTest),
+    hiddenTests: (raw.hidden_tests || raw.hiddenTests || []).map(mapTest),
+  };
+};
+
+const cloneProblem = (problem: ContestProblem): ContestProblem => ({
+  ...problem,
+  inputFormat: problem.inputFormat,
+  outputFormat: problem.outputFormat,
+  constraints: [...problem.constraints],
+  examples: problem.examples.map((example) => ({ ...example })),
+  sampleTests: problem.sampleTests.map((testCase) => ({
+    ...testCase,
+    input: [...testCase.input],
+    expected: [...testCase.expected],
+  })),
+  hiddenTests: problem.hiddenTests.map((testCase) => ({
+    ...testCase,
+    input: [...testCase.input],
+    expected: [...testCase.expected],
+  })),
+});
+
+const ContestPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState<'arena' | 'create'>('arena');
+  const [isOwner, setIsOwner] = useState(false);
+  const [canEdit, setCanEdit] = useState(false);
+  const [canDelete, setCanDelete] = useState(false);
+  const [activeContestId, setActiveContestId] = useState<string>('');
+  const [loadingContest, setLoadingContest] = useState(true);
+
+  const now = new Date();
+  const later = new Date(now.getTime() + 60 * 60 * 1000);
+  const [contestTitle, setContestTitle] = useState('');
+  const [contestDescription, setContestDescription] = useState('');
+  const [contestStartsAt, setContestStartsAt] = useState(toLocalDateTime(now));
+  const [contestEndsAt, setContestEndsAt] = useState(toLocalDateTime(later));
+
+  const [problemArtifacts, setProblemArtifacts] = useState<Record<string, { hiddenZipFile: File | null; correctSolution: string }>>({});
+
+  const [problems, setProblems] = useState<ContestProblem[]>(() => {
+    if (!mockContestProblems.length) {
+      return [createEmptyProblem()];
+    }
+
+    return mockContestProblems.map((problem) => cloneProblem(problem));
+  });
+  const [selectedProblemIndex, setSelectedProblemIndex] = useState(0);
+  const problem = problems[selectedProblemIndex] || problems[0];
+
+  const [code, setCode] = useState(problem.starterCode);
+  const [selectedSampleIndex, setSelectedSampleIndex] = useState(0);
+  const [runResult, setRunResult] = useState<JudgeRunResult | null>(null);
+  const [submitResult, setSubmitResult] = useState<JudgeRunResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const ensureArtifact = (problemId: string) => {
+    setProblemArtifacts((previous) => {
+      if (previous[problemId]) {
+        return previous;
+      }
+
+      return {
+        ...previous,
+        [problemId]: { hiddenZipFile: null, correctSolution: '' },
+      };
+    });
+  };
+
+  useEffect(() => {
+    ensureArtifact(problem.id);
+    setCode(problem.starterCode);
+    setSelectedSampleIndex(0);
+    setRunResult(null);
+    setSubmitResult(null);
+  }, [problem]);
+
+  useEffect(() => {
+    const requestedContestId = searchParams.get('contestId') || '';
+    const forcedCreateMode = searchParams.get('mode') === 'create';
+
+    const loadContestView = async (contestId: string) => {
+      const response = await contestService.getContest(contestId);
+      const view: ContestViewResponse = response.data;
+      const mapped = Array.isArray(view.contest.problems)
+        ? view.contest.problems.map((entry: any) => mapApiProblem(entry))
+        : [];
+      const startsAt = new Date(view.contest.starts_at);
+      const endsAt = new Date(view.contest.ends_at);
+      const ownerCanEdit = view.is_owner && endsAt.getTime() > Date.now();
+      const ownerCanDelete = view.is_owner && startsAt.getTime() > Date.now();
+
+      setProblems(mapped.length ? mapped : [createEmptyProblem()]);
+      setSelectedProblemIndex(0);
+      setActiveContestId(view.contest.id);
+      setIsOwner(view.is_owner);
+      setCanEdit(ownerCanEdit);
+      setCanDelete(ownerCanDelete);
+      setMode(ownerCanEdit ? 'create' : 'arena');
+      setContestTitle(view.contest.title || '');
+      setContestDescription(view.contest.description || '');
+      setContestStartsAt(toLocalDateTime(new Date(view.contest.starts_at)));
+      setContestEndsAt(toLocalDateTime(new Date(view.contest.ends_at)));
+      if (ownerCanEdit && ownerCanDelete) {
+        toast.success('Owner edit mode enabled. You can modify or delete this contest before it starts.');
+      } else if (ownerCanEdit) {
+        toast.success('Owner edit mode enabled for ongoing contest. Delete is disabled after start.');
+      } else if (view.is_owner) {
+        toast('Contest has ended. Owner access is now read-only.');
+      }
+    };
+
+    const bootstrap = async () => {
+      try {
+        setLoadingContest(true);
+
+        if (forcedCreateMode && !requestedContestId) {
+          const freshProblem = createEmptyProblem();
+          setActiveContestId('');
+          setIsOwner(true);
+          setCanEdit(false);
+          setCanDelete(false);
+          setMode('create');
+          setProblems([freshProblem]);
+          setSelectedProblemIndex(0);
+          setCode(freshProblem.starterCode);
+          toast.success('Create mode enabled. Set contest details and add problems.');
+          return;
+        }
+
+        if (requestedContestId) {
+          await loadContestView(requestedContestId);
+          return;
+        }
+
+        const [mineRes, ongoingRes] = await Promise.all([
+          contestService.listMine(),
+          contestService.listOngoing(),
+        ]);
+
+        const mine = Array.isArray(mineRes.data) ? mineRes.data : [];
+        const ongoing = Array.isArray(ongoingRes.data) ? ongoingRes.data : [];
+
+        const firstContestId = mine[0]?.id || ongoing[0]?.id || '';
+        if (firstContestId) {
+          await loadContestView(firstContestId);
+          return;
+        }
+
+        setCanEdit(false);
+        setCanDelete(false);
+        setIsOwner(true);
+        setMode('arena');
+        toast('No contests found yet. Create one to get started.');
+      } catch (error: any) {
+        toast.error(error?.response?.data?.error || 'Unable to load contests right now.');
+      } finally {
+        setLoadingContest(false);
+      }
+    };
+
+    bootstrap().catch(() => undefined);
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (activeContestId && !canEdit && mode === 'create') {
+      setMode('arena');
+    }
+  }, [activeContestId, canEdit, mode]);
+
+  useEffect(() => {
+    if (selectedSampleIndex > problem.sampleTests.length - 1) {
+      setSelectedSampleIndex(Math.max(0, problem.sampleTests.length - 1));
+    }
+  }, [problem.sampleTests.length, selectedSampleIndex]);
+
+  const selectedSample = problem.sampleTests[selectedSampleIndex];
+
+  const updateProblem = (updater: (value: ContestProblem) => ContestProblem) => {
+    setProblems((previous) => previous.map((entry, index) => (index === selectedProblemIndex ? updater(entry) : entry)));
+  };
+
+  const handleAddProblem = () => {
+    const nextProblem = createEmptyProblem();
+    setProblems((previous) => [...previous, nextProblem]);
+    setSelectedProblemIndex((previous) => previous + 1);
+    setMode('create');
+    ensureArtifact(nextProblem.id);
+  };
+
+  const handleDeleteProblem = () => {
+    if (problems.length === 1) {
+      setProblems([createEmptyProblem()]);
+      setSelectedProblemIndex(0);
+      return;
+    }
+
+    setProblems((previous) => previous.filter((_, index) => index !== selectedProblemIndex));
+    setSelectedProblemIndex((previous) => Math.max(0, previous - 1));
+  };
+
+  const handleCreateContest = async () => {
+    if (!contestTitle.trim()) {
+      toast.error('Contest title is required.');
+      return;
+    }
+
+    try {
+      const response = await contestService.createContest({
+        title: contestTitle,
+        description: contestDescription,
+        starts_at: fromLocalDateTime(contestStartsAt),
+        ends_at: fromLocalDateTime(contestEndsAt),
+      });
+      const ownerCanEdit = new Date(fromLocalDateTime(contestEndsAt)).getTime() > Date.now();
+      const ownerCanDelete = new Date(fromLocalDateTime(contestStartsAt)).getTime() > Date.now();
+
+      setActiveContestId(response.data.id);
+      setIsOwner(true);
+      setCanEdit(ownerCanEdit);
+      setCanDelete(ownerCanDelete);
+      setMode(ownerCanEdit ? 'create' : 'arena');
+      if (ownerCanDelete) {
+        toast.success('Contest created. You can add problems, edit metadata, or delete before it starts.');
+      } else if (ownerCanEdit) {
+        toast.success('Contest created and ongoing. You can still edit problems but cannot delete the contest.');
+      } else {
+        toast('Contest created but already ended. Owner access is read-only.');
+      }
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to create contest.');
+    }
+  };
+
+  const handleDeleteContest = async () => {
+    if (!activeContestId) {
+      toast.error('No active contest selected.');
+      return;
+    }
+
+    if (!canDelete) {
+      toast.error('Contest can only be deleted before it starts.');
+      return;
+    }
+
+    const shouldDelete = window.confirm('Delete this contest and all of its problems? This action cannot be undone.');
+    if (!shouldDelete) {
+      return;
+    }
+
+    try {
+      await contestService.deleteContest(activeContestId);
+      const freshProblem = createEmptyProblem();
+      setActiveContestId('');
+      setIsOwner(true);
+      setCanEdit(false);
+      setCanDelete(false);
+      setMode('create');
+      setContestTitle('');
+      setContestDescription('');
+      setContestStartsAt(toLocalDateTime(new Date()));
+      setContestEndsAt(toLocalDateTime(new Date(Date.now() + 60 * 60 * 1000)));
+      setProblems([freshProblem]);
+      setSelectedProblemIndex(0);
+      setProblemArtifacts({});
+      setCode(freshProblem.starterCode);
+      setRunResult(null);
+      setSubmitResult(null);
+      toast.success('Contest deleted successfully. You can create a new contest now.');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to delete contest.');
+    }
+  };
+
+  const handleSaveCurrentProblem = async () => {
+    if (!activeContestId) {
+      toast.error('Create contest first before adding problems.');
+      return;
+    }
+    if (!canEdit) {
+      toast.error('Contest has ended. Editing is disabled.');
+      return;
+    }
+
+    const artifact = problemArtifacts[problem.id];
+    if (!artifact?.hiddenZipFile) {
+      toast.error('Upload hidden tests zip before saving this problem.');
+      return;
+    }
+    if (!artifact.correctSolution.trim()) {
+      toast.error('Correct solution is required for hidden testcase validation.');
+      return;
+    }
+
+    try {
+      await contestService.createProblem(
+        activeContestId,
+        {
+          title: problem.title,
+          difficulty: problem.difficulty,
+          statement: problem.statement,
+          input_format: problem.inputFormat,
+          output_format: problem.outputFormat,
+          constraints: problem.constraints,
+          examples: problem.examples,
+          starter_code: problem.starterCode,
+          function_name: problem.functionName,
+          sample_tests: problem.sampleTests,
+          correct_solution: artifact.correctSolution,
+        },
+        artifact.hiddenZipFile
+      );
+
+      const viewResponse = await contestService.getContest(activeContestId);
+      const mapped = Array.isArray(viewResponse.data.contest.problems)
+        ? viewResponse.data.contest.problems.map((entry: any) => mapApiProblem(entry))
+        : [];
+
+      if (mapped.length > 0) {
+        setProblems(mapped);
+        setSelectedProblemIndex(mapped.length - 1);
+      }
+
+      toast.success('Problem saved and hidden tests verified by backend.');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to save problem.');
+    }
+  };
+
+  const updateTestCases = (
+    kind: 'sample' | 'hidden',
+    updater: (value: ContestTestCase[]) => ContestTestCase[]
+  ) => {
+    updateProblem((previous) => {
+      if (kind === 'sample') {
+        return { ...previous, sampleTests: updater(previous.sampleTests) };
+      }
+
+      return { ...previous, hiddenTests: updater(previous.hiddenTests) };
+    });
+  };
+
+  const handleRunSamples = () => {
+    const result = contestJudge.runSamples(problem, code);
+    setRunResult(result);
+  };
+
+  const handleSubmit = () => {
+    setSubmitting(true);
+
+    window.setTimeout(() => {
+      const result = contestJudge.submit(problem, code);
+      setSubmitResult(result);
+      setSubmitting(false);
+    }, 250);
+  };
+
+  const selectedRunCase = useMemo(() => {
+    if (!runResult) {
+      return null;
+    }
+
+    if (!selectedSample) {
+      return null;
+    }
+
+    return runResult.results.find((entry) => entry.caseId === selectedSample.id) || null;
+  }, [runResult, selectedSample]);
+
+  const renderCaseEditor = (kind: 'sample' | 'hidden', title: string, testCases: ContestTestCase[]) => {
+    return (
+      <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <p className="text-xs uppercase tracking-widest text-text-muted">{title}</p>
+          <button
+            className="border rounded-md px-2 py-1 text-xs bg-bg-elevated border-line-strong text-text-default hover:bg-bg-hover"
+            onClick={() => {
+              updateTestCases(kind, (previous) => [...previous, createEmptyTestCase(kind)]);
+            }}
+          >
+            Add Case
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {testCases.map((testCase, index) => (
+            <div key={testCase.id} className="border border-line-default rounded-md p-2 bg-bg-elevated">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <p className="text-xs text-text-muted">Case {index + 1}</p>
+                <button
+                  className="border rounded-md px-2 py-1 text-xs border-line-strong text-text-muted hover:bg-bg-hover"
+                  onClick={() => {
+                    updateTestCases(kind, (previous) => previous.filter((_, caseIndex) => caseIndex !== index));
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Input (comma-separated)
+                  <input
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                    value={formatNumberArray(testCase.input)}
+                    onChange={(event) => {
+                      const value = parseNumberArray(event.target.value);
+                      updateTestCases(kind, (previous) =>
+                        previous.map((entry, caseIndex) =>
+                          caseIndex === index ? { ...entry, input: value } : entry
+                        )
+                      );
+                    }}
+                    placeholder="-4, -1, 0, 3, 10"
+                  />
+                </label>
+
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Expected Output (comma-separated)
+                  <input
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                    value={formatNumberArray(testCase.expected)}
+                    onChange={(event) => {
+                      const value = parseNumberArray(event.target.value);
+                      updateTestCases(kind, (previous) =>
+                        previous.map((entry, caseIndex) =>
+                          caseIndex === index ? { ...entry, expected: value } : entry
+                        )
+                      );
+                    }}
+                    placeholder="0, 1, 9, 16, 100"
+                  />
+                </label>
+              </div>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1 mt-2">
+                Explanation
+                <input
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={testCase.explanation || ''}
+                  onChange={(event) => {
+                    updateTestCases(kind, (previous) =>
+                      previous.map((entry, caseIndex) =>
+                        caseIndex === index ? { ...entry, explanation: event.target.value } : entry
+                      )
+                    );
+                  }}
+                  placeholder="Optional explanation"
+                />
+              </label>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="w-full h-[calc(100vh-60px)] px-4 py-4 pb-4 flex flex-col gap-3 overflow-hidden">
+      {isOwner ? (
+        <div className="border border-line-default rounded-card bg-bg-elevated shadow-card p-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              className={
+                mode === 'arena'
+                  ? 'border rounded-md px-2.5 py-1.5 text-xs bg-accent-default text-accent-text'
+                  : 'border rounded-md px-2.5 py-1.5 text-xs border-line-strong text-text-muted bg-bg-soft hover:bg-bg-hover'
+              }
+              onClick={() => setMode('arena')}
+            >
+              Code Arena
+            </button>
+            {canEdit || !activeContestId ? (
+              <button
+                className={
+                  mode === 'create'
+                    ? 'border rounded-md px-2.5 py-1.5 text-xs bg-accent-default text-accent-text'
+                    : 'border rounded-md px-2.5 py-1.5 text-xs border-line-strong text-text-muted bg-bg-soft hover:bg-bg-hover'
+                }
+                onClick={() => setMode('create')}
+              >
+                Create Contest
+              </button>
+            ) : null}
+          </div>
+          {canEdit || !activeContestId ? (
+            <div className="flex items-center gap-2">
+              <button
+                className="border rounded-md px-2.5 py-1.5 text-xs border-line-strong text-text-default bg-bg-soft hover:bg-bg-hover"
+                onClick={handleAddProblem}
+              >
+                Add Problem
+              </button>
+              <button
+                className="border rounded-md px-2.5 py-1.5 text-xs border-line-strong text-text-muted bg-bg-soft hover:bg-bg-hover"
+                onClick={handleDeleteProblem}
+              >
+                Delete Problem
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div
+        className="grid gap-3 flex-1 min-h-0
+        grid-cols-1 grid-rows-[auto_auto_minmax(340px,1fr)_245px]
+        lg:grid-cols-[62px_minmax(400px,600px)_minmax(0,1fr)] lg:grid-rows-[minmax(390px,1fr)_245px]"
+      >
+        <aside className="border border-line-default rounded-card bg-bg-elevated shadow-card p-2 flex flex-row lg:flex-col justify-start lg:justify-start items-center gap-2 lg:row-[1/span_2]">
+          {/* <p className="mb-1 text-[10px] text-center text-text-muted uppercase tracking-widest font-medium">Problems</p> */}
+          {problems.map((entry, index) => (
+            <button
+              key={entry.id}
+              className={
+                selectedProblemIndex === index
+                  ? 'w-9 h-9 rounded-lg  border border-[#8fe5c3] text-[#8fe5c3] text-sm font-semibold bg-[rgba(79,155,122,0.18)] transition-all duration-150'
+                  : 'w-9 h-9 rounded-lg border border-line-strong bg-bg-soft text-text-default text-sm font-semibold transition-all duration-150 hover:bg-bg-hover'
+              }
+              onClick={() => setSelectedProblemIndex(index)}
+              title={entry.title}
+            >
+              {index + 1}
+            </button>
+          ))}
+        </aside>
+
+        <section className="border border-line-default rounded-card bg-bg-elevated shadow-card p-4 overflow-y-auto lg:row-[1/span_2]">
+          {loadingContest ? <p className="text-text-muted text-sm mb-3">Loading contest...</p> : null}
+
+          {mode === 'arena' ? (
+            <>
+              <div className="flex items-center justify-between gap-3 mb-2">
+                <h2 className="m-0 font-serif font-medium text-xl text-text-default">{problem.title}</h2>
+                <span className="inline-flex border border-line-strong rounded-full py-0.5 px-2 text-xs text-text-muted bg-bg-soft">
+                  {problem.difficulty}
+                </span>
+              </div>
+
+              <p className="text-sm leading-relaxed text-text-default">{problem.statement}</p>
+
+              <h3 className="mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted">Input</h3>
+              <p className="text-sm leading-relaxed text-text-default">{problem.inputFormat || 'Not specified.'}</p>
+
+              <h3 className="mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted">Output</h3>
+              <p className="text-sm leading-relaxed text-text-default">{problem.outputFormat || 'Not specified.'}</p>
+
+              <h3 className="mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted">Constraints</h3>
+              <ul className="pl-4 text-sm text-text-muted flex flex-col gap-1">
+                {problem.constraints.map((constraint) => (
+                  <li key={constraint}>{constraint}</li>
+                ))}
+              </ul>
+
+              <h3 className="mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted">Examples</h3>
+              <div className="flex flex-col gap-2">
+                {problem.examples.map((example, index) => (
+                  <article
+                    key={`${example.input}-${index}`}
+                    className="border border-line-strong rounded-lg bg-bg-soft p-2.5 text-sm text-text-default"
+                  >
+                    <p><strong>Input:</strong> {example.input}</p>
+                    <p><strong>Output:</strong> {example.output}</p>
+                    {example.explanation ? <p><strong>Why:</strong> {example.explanation}</p> : null}
+                  </article>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
+                <p className="text-xs uppercase tracking-widest text-text-muted mb-2">Contest Details</p>
+
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                  <label className="text-xs text-text-muted flex flex-col gap-1">
+                    Contest Title
+                    <input
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      value={contestTitle}
+                      onChange={(event) => setContestTitle(event.target.value)}
+                    />
+                  </label>
+
+                  <label className="text-xs text-text-muted flex flex-col gap-1">
+                    Description
+                    <input
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      value={contestDescription}
+                      onChange={(event) => setContestDescription(event.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-2 mt-2">
+                  <label className="text-xs text-text-muted flex flex-col gap-1">
+                    Starts At
+                    <input
+                      type="datetime-local"
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      value={contestStartsAt}
+                      onChange={(event) => setContestStartsAt(event.target.value)}
+                    />
+                  </label>
+                  <label className="text-xs text-text-muted flex flex-col gap-1">
+                    Ends At
+                    <input
+                      type="datetime-local"
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      value={contestEndsAt}
+                      onChange={(event) => setContestEndsAt(event.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex gap-2 mt-2">
+                  <button
+                    className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"
+                    onClick={handleCreateContest}
+                  >
+                    {activeContestId ? 'Update Metadata (Create New)' : 'Create Contest'}
+                  </button>
+                  {activeContestId && canDelete ? (
+                    <button
+                      className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 border-line-strong text-text-muted bg-bg-elevated hover:bg-bg-hover"
+                      onClick={handleDeleteContest}
+                    >
+                      Delete Contest
+                    </button>
+                  ) : null}
+                  {activeContestId ? <span className="text-xs text-text-muted self-center">Contest ID: {activeContestId}</span> : null}
+                </div>
+              </div>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Problem Title
+                <input
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={problem.title}
+                  onChange={(event) => updateProblem((previous) => ({ ...previous, title: event.target.value }))}
+                />
+              </label>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Difficulty
+                  <select
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                    value={problem.difficulty}
+                    onChange={(event) =>
+                      updateProblem((previous) => ({
+                        ...previous,
+                        difficulty: event.target.value as ContestProblem['difficulty'],
+                      }))
+                    }
+                  >
+                    <option value="Easy">Easy</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Hard">Hard</option>
+                  </select>
+                </label>
+
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Function Name
+                  <input
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                    value={problem.functionName}
+                    onChange={(event) =>
+                      updateProblem((previous) => ({ ...previous, functionName: event.target.value || 'solve' }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Problem Statement
+                <textarea
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[120px]"
+                  value={problem.statement}
+                  onChange={(event) => updateProblem((previous) => ({ ...previous, statement: event.target.value }))}
+                />
+              </label>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Input Format
+                  <textarea
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[100px]"
+                    value={problem.inputFormat}
+                    onChange={(event) => updateProblem((previous) => ({ ...previous, inputFormat: event.target.value }))}
+                  />
+                </label>
+
+                <label className="text-xs text-text-muted flex flex-col gap-1">
+                  Output Format
+                  <textarea
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[100px]"
+                    value={problem.outputFormat}
+                    onChange={(event) => updateProblem((previous) => ({ ...previous, outputFormat: event.target.value }))}
+                  />
+                </label>
+              </div>
+
+              <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="text-xs uppercase tracking-widest text-text-muted">Constraints</p>
+                  <button
+                    className="border rounded-md px-2 py-1 text-xs bg-bg-elevated border-line-strong text-text-default hover:bg-bg-hover"
+                    onClick={() => updateProblem((previous) => ({ ...previous, constraints: [...previous.constraints, ''] }))}
+                  >
+                    Add Constraint
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {problem.constraints.map((constraint, index) => (
+                    <div key={`${constraint}-${index}`} className="flex gap-2">
+                      <input
+                        className="flex-1 border border-line-strong rounded-md bg-bg-elevated text-text-default p-2 text-sm"
+                        value={constraint}
+                        onChange={(event) =>
+                          updateProblem((previous) => ({
+                            ...previous,
+                            constraints: previous.constraints.map((entry, entryIndex) =>
+                              entryIndex === index ? event.target.value : entry
+                            ),
+                          }))
+                        }
+                      />
+                      <button
+                        className="border rounded-md px-2 py-1 text-xs border-line-strong text-text-muted hover:bg-bg-hover"
+                        onClick={() =>
+                          updateProblem((previous) => ({
+                            ...previous,
+                            constraints: previous.constraints.filter((_, entryIndex) => entryIndex !== index),
+                          }))
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="text-xs uppercase tracking-widest text-text-muted">Examples</p>
+                  <button
+                    className="border rounded-md px-2 py-1 text-xs bg-bg-elevated border-line-strong text-text-default hover:bg-bg-hover"
+                    onClick={() =>
+                      updateProblem((previous) => ({
+                        ...previous,
+                        examples: [...previous.examples, { input: '', output: '', explanation: '' }],
+                      }))
+                    }
+                  >
+                    Add Example
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {problem.examples.map((example, index) => (
+                    <div key={`${example.input}-${index}`} className="border border-line-default rounded-md p-2 bg-bg-elevated">
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                        <input
+                          className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 text-sm"
+                          value={example.input}
+                          onChange={(event) =>
+                            updateProblem((previous) => ({
+                              ...previous,
+                              examples: previous.examples.map((entry, entryIndex) =>
+                                entryIndex === index ? { ...entry, input: event.target.value } : entry
+                              ),
+                            }))
+                          }
+                          placeholder="Input"
+                        />
+                        <input
+                          className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 text-sm"
+                          value={example.output}
+                          onChange={(event) =>
+                            updateProblem((previous) => ({
+                              ...previous,
+                              examples: previous.examples.map((entry, entryIndex) =>
+                                entryIndex === index ? { ...entry, output: event.target.value } : entry
+                              ),
+                            }))
+                          }
+                          placeholder="Output"
+                        />
+                      </div>
+                      <div className="flex gap-2 mt-2">
+                        <input
+                          className="flex-1 border border-line-strong rounded-md bg-bg-soft text-text-default p-2 text-sm"
+                          value={example.explanation || ''}
+                          onChange={(event) =>
+                            updateProblem((previous) => ({
+                              ...previous,
+                              examples: previous.examples.map((entry, entryIndex) =>
+                                entryIndex === index ? { ...entry, explanation: event.target.value } : entry
+                              ),
+                            }))
+                          }
+                          placeholder="Explanation"
+                        />
+                        <button
+                          className="border rounded-md px-2 py-1 text-xs border-line-strong text-text-muted hover:bg-bg-hover"
+                          onClick={() =>
+                            updateProblem((previous) => ({
+                              ...previous,
+                              examples: previous.examples.filter((_, entryIndex) => entryIndex !== index),
+                            }))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="flex flex-col min-h-0 border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
+          <div className="border-b border-line-default p-2 flex justify-between items-center gap-2.5 bg-bg-soft">
+            <span className="border border-line-strong rounded-full py-0.5 px-2 text-xs tracking-wider text-text-muted bg-bg-elevated">
+              JavaScript
+            </span>
+            <div className="flex gap-1.5 flex-wrap">
+              <button
+                className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"
+                onClick={handleRunSamples}
+              >
+                Run Sample
+              </button>
+              <button
+                className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90 disabled:opacity-[0.68] disabled:cursor-not-allowed"
+                onClick={handleSubmit}
+                disabled={submitting}
+              >
+                {submitting ? 'Submitting...' : 'Submit'}
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <Editor
+              height="100%"
+              language="javascript"
+              value={code}
+              onChange={(value) => {
+                const next = value || '';
+                setCode(next);
+
+                if (mode === 'create') {
+                  updateProblem((previous) => ({ ...previous, starterCode: next }));
+                }
+              }}
+              theme="vs-dark"
+              options={{
+                minimap: { enabled: false },
+                fontSize: 14,
+                fontFamily: "'IBM Plex Mono', monospace",
+                scrollBeyondLastLine: false,
+                automaticLayout: true,
+              }}
+            />
+          </div>
+        </section>
+
+        <section className="border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
+          <div className="p-3 text-sm text-text-default overflow-y-auto h-full flex flex-col gap-3">
+            {mode === 'arena' ? (
+              <>
+                {problem.sampleTests.length ? (
+                  <>
+                    <div className="border-b border-line-default pb-2 flex gap-1.5 flex-wrap">
+                      {problem.sampleTests.map((testCase, index) => (
+                        <button
+                          key={testCase.id}
+                          className={
+                            selectedSampleIndex === index
+                              ? 'border border-[#80d8ff] text-[#80d8ff] bg-[rgba(69,118,139,0.2)] rounded-md px-2 py-1 text-xs transition-all duration-150'
+                              : 'border border-line-strong rounded-md px-2 py-1 text-xs text-text-muted bg-bg-elevated transition-all duration-150 hover:bg-bg-hover'
+                          }
+                          onClick={() => setSelectedSampleIndex(index)}
+                        >
+                          Test {index + 1}
+                        </button>
+                      ))}
+                    </div>
+
+                    <p><strong>Input:</strong> [{selectedSample.input.join(', ')}]</p>
+                    <p><strong>Expected:</strong> [{selectedSample.expected.join(', ')}]</p>
+                    {selectedSample.explanation ? <p><strong>Note:</strong> {selectedSample.explanation}</p> : null}
+
+                    {selectedRunCase ? (
+                      <div
+                        className={
+                          selectedRunCase.passed
+                            ? 'mt-3 border rounded-lg p-2.5 border-[#2f5c47] text-[#a1efc9] bg-[rgba(46,166,111,0.12)]'
+                            : 'mt-3 border rounded-lg p-2.5 border-[#603333] text-[#efb3b3] bg-[rgba(219,94,94,0.12)]'
+                        }
+                      >
+                        <p><strong>Status:</strong> {selectedRunCase.passed ? 'Passed' : 'Failed'}</p>
+                        <p>
+                          <strong>Your Output:</strong>{' '}
+                          {selectedRunCase.received ? `[${selectedRunCase.received.join(', ')}]` : 'No valid output'}
+                        </p>
+                        {selectedRunCase.error ? <p><strong>Error:</strong> {selectedRunCase.error}</p> : null}
+                      </div>
+                    ) : (
+                      <p className="text-text-muted text-sm">Run sample tests to inspect case-by-case output.</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-text-muted text-sm">No sample testcases available for this problem.</p>
+                )}
+              </>
+            ) : (
+              <>
+                {renderCaseEditor('sample', 'Sample Test Cases', problem.sampleTests)}
+                {renderCaseEditor('hidden', 'Hidden Test Cases', problem.hiddenTests)}
+
+                <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
+                  <p className="text-xs uppercase tracking-widest text-text-muted mb-2">Hidden Tests Zip + Correct Solution</p>
+
+                  <label className="text-xs text-text-muted flex flex-col gap-1">
+                    Hidden Tests Zip (files: test_X and out_X)
+                    <input
+                      type="file"
+                      accept=".zip"
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] || null;
+                        setProblemArtifacts((previous) => ({
+                          ...previous,
+                          [problem.id]: {
+                            hiddenZipFile: file,
+                            correctSolution: previous[problem.id]?.correctSolution || '',
+                          },
+                        }));
+                      }}
+                    />
+                  </label>
+
+                  <label className="text-xs text-text-muted flex flex-col gap-1 mt-2">
+                    Correct Solution (must pass hidden tests)
+                    <textarea
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2 min-h-[120px] font-mono"
+                      value={problemArtifacts[problem.id]?.correctSolution || ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setProblemArtifacts((previous) => ({
+                          ...previous,
+                          [problem.id]: {
+                            hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+                            correctSolution: value,
+                          },
+                        }));
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    className="mt-2 border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"
+                    onClick={handleSaveCurrentProblem}
+                  >
+                    Save Problem To Contest
+                  </button>
+                </div>
+              </>
+            )}
+
+            {runResult ? (
+              <p className="mt-2 text-xs uppercase tracking-wide text-text-muted">
+                Run Result: {runResult.passedCount}/{runResult.totalCount} sample tests passed
+              </p>
+            ) : null}
+
+            {submitResult ? (
+              <p className="mt-2 text-xs uppercase tracking-wide text-text-muted">
+                Submit Result: {submitResult.passedCount}/{submitResult.totalCount} total tests passed
+              </p>
+            ) : null}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+export default ContestPage;

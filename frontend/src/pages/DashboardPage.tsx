@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { dashboardService } from '../features/dashboard/services/dashboard';
 import { Session, SessionPresence } from '../features/dashboard/types';
+import { contestService } from '../features/contest/services/contest';
+import { ContestSummary } from '../features/contest/types';
 import { getApiErrorMessage } from '../shared/utils/apiError';
 
 const DashboardPage: React.FC = () => {
@@ -15,10 +17,28 @@ const DashboardPage: React.FC = () => {
   const [isPublic, setIsPublic] = useState(false);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [upcomingContests, setUpcomingContests] = useState<ContestSummary[]>([]);
+  const [ongoingContests, setOngoingContests] = useState<ContestSummary[]>([]);
 
   useEffect(() => {
     loadSessions().catch(() => undefined);
+    loadContests().catch(() => undefined);
   }, []);
+
+  const loadContests = async () => {
+    try {
+      const [upcomingResponse, ongoingResponse] = await Promise.all([
+        contestService.listUpcoming(),
+        contestService.listOngoing(),
+      ]);
+
+      setUpcomingContests(Array.isArray(upcomingResponse.data) ? upcomingResponse.data : []);
+      setOngoingContests(Array.isArray(ongoingResponse.data) ? ongoingResponse.data : []);
+    } catch {
+      setUpcomingContests([]);
+      setOngoingContests([]);
+    }
+  };
 
   const loadSessions = async () => {
     try {
@@ -90,12 +110,14 @@ const DashboardPage: React.FC = () => {
               <h1>Live Sessions</h1>
               <p>Create and manage collaborative coding rooms.</p>
             </div>
-            <button
-              onClick={() => setShowModal(true)}
-              className="cw-btn-success"
-            >
-              New Session
-            </button>
+            <div className="cw-inline-actions">
+              <button
+                onClick={() => setShowModal(true)}
+                className="cw-btn-success"
+              >
+                New Session
+              </button>
+            </div>
           </div>
 
           <div className="cw-dashboard-metrics">
@@ -115,6 +137,66 @@ const DashboardPage: React.FC = () => {
         </div>
 
         {error ? <div className="cw-alert-error">{error}</div> : null}
+
+        {ongoingContests.length > 0 ? (
+          <div className="cw-dashboard-hero cw-reveal">
+            <div className="cw-page-hero">
+              <div>
+                <p className="cw-kicker">Contest Arena</p>
+                <h1>Ongoing Contests</h1>
+                <p>Jump into a live contest right now.</p>
+              </div>
+            </div>
+
+            <div className="cw-session-grid">
+              {ongoingContests.map((contest) => (
+                <article key={contest.id} className="cw-session-card">
+                  <h3>{contest.title}</h3>
+                  <p>{contest.description || 'No description provided.'}</p>
+                  <div className="cw-session-meta">
+                    <span>Ends</span>
+                    <span>{formatDate(contest.ends_at)}</span>
+                  </div>
+                  <div className="cw-session-actions">
+                    <button className="cw-btn-primary" onClick={() => navigate(`/contest?contestId=${contest.id}`)}>
+                      Open Contest
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {upcomingContests.length > 0 ? (
+          <div className="cw-dashboard-hero cw-reveal">
+            <div className="cw-page-hero">
+              <div>
+                <p className="cw-kicker">Contest Calendar</p>
+                <h1>Upcoming Contests</h1>
+                <p>Plan and prepare before contests go live.</p>
+              </div>
+            </div>
+
+            <div className="cw-session-grid">
+              {upcomingContests.map((contest) => (
+                <article key={contest.id} className="cw-session-card">
+                  <h3>{contest.title}</h3>
+                  <p>{contest.description || 'No description provided.'}</p>
+                  <div className="cw-session-meta">
+                    <span>Starts</span>
+                    <span>{formatDate(contest.starts_at)}</span>
+                  </div>
+                  <div className="cw-session-actions">
+                    <button className="cw-btn-primary" onClick={() => navigate(`/contest?contestId=${contest.id}`)}>
+                      Open Contest
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {loading ? (
           <div className="cw-empty">Loading sessions...</div>

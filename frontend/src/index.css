@@ -610,6 +610,144 @@ a {
     @apply leading-relaxed;
   }
 
+  /* Contest */
+  .cw-contest-page {
+    @apply w-full px-4 py-4 pb-10 flex flex-col gap-3;
+  }
+
+  .cw-contest-head {
+    @apply p-5 border border-line-default rounded-[10px] bg-bg-elevated shadow-card flex flex-wrap justify-between gap-4;
+  }
+
+  .cw-contest-head h1 {
+    @apply m-0 mt-1 font-serif font-medium text-2xl text-text-default;
+  }
+
+  .cw-contest-head p {
+    @apply m-0 mt-1 text-text-muted text-sm;
+  }
+
+  .cw-contest-layout {
+    @apply grid gap-3;
+    grid-template-columns: 62px minmax(320px, 420px) minmax(0, 1fr);
+    grid-template-rows: minmax(390px, 1fr) 245px;
+    min-height: calc(100vh - 220px);
+  }
+
+  .cw-contest-list {
+    @apply border border-line-default rounded-[10px] bg-bg-elevated shadow-card p-2 flex flex-col items-center gap-2;
+    grid-row: 1 / span 2;
+  }
+
+  .cw-contest-list .cw-section-title {
+    @apply mb-1 text-[10px] text-center;
+  }
+
+  .cw-problem-pill {
+    @apply w-9 h-9 rounded-lg border border-line-strong bg-bg-soft text-text-default text-sm font-semibold transition-all duration-150;
+  }
+
+  .cw-problem-pill:hover {
+    @apply bg-bg-hover;
+  }
+
+  .cw-problem-pill.active {
+    @apply border-[#8fe5c3] text-[#8fe5c3];
+    background: rgba(79, 155, 122, 0.18);
+  }
+
+  .cw-contest-statement {
+    @apply border border-line-default rounded-[10px] bg-bg-elevated shadow-card p-4 overflow-y-auto;
+    grid-row: 1 / span 2;
+  }
+
+  .cw-contest-statement-head {
+    @apply flex items-center justify-between gap-3 mb-2;
+  }
+
+  .cw-contest-statement h2 {
+    @apply m-0 font-serif font-medium text-xl text-text-default;
+  }
+
+  .cw-contest-difficulty {
+    @apply inline-flex border border-line-strong rounded-full py-0.5 px-2 text-xs text-text-muted bg-bg-soft;
+  }
+
+  .cw-contest-statement h3 {
+    @apply mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted;
+  }
+
+  .cw-contest-statement > p {
+    @apply text-sm leading-relaxed text-text-default;
+  }
+
+  .cw-contest-bullets {
+    @apply pl-4 text-sm text-text-muted flex flex-col gap-1;
+  }
+
+  .cw-example-stack {
+    @apply flex flex-col gap-2;
+  }
+
+  .cw-example-card {
+    @apply border border-line-strong rounded-lg bg-bg-soft p-2.5 text-sm text-text-default;
+  }
+
+  .cw-example-card p + p {
+    @apply mt-1;
+  }
+
+  .cw-contest-editor {
+    @apply flex flex-col min-h-0 border border-line-default rounded-[10px] bg-bg-elevated shadow-card overflow-hidden;
+  }
+
+  .cw-contest-tests {
+    @apply border border-line-default rounded-[10px] bg-bg-elevated shadow-card overflow-hidden;
+  }
+
+  .cw-contest-test-tabs {
+    @apply border-b border-line-default p-2 bg-bg-soft flex gap-1.5 flex-wrap;
+  }
+
+  .cw-test-tab {
+    @apply border border-line-strong rounded-md px-2 py-1 text-xs text-text-muted bg-bg-elevated transition-all duration-150;
+  }
+
+  .cw-test-tab:hover {
+    @apply bg-bg-hover;
+  }
+
+  .cw-test-tab.active {
+    @apply border-[#80d8ff] text-[#80d8ff];
+    background: rgba(69, 118, 139, 0.2);
+  }
+
+  .cw-contest-test-body {
+    @apply p-3 text-sm text-text-default overflow-y-auto h-full;
+  }
+
+  .cw-contest-test-body p + p {
+    @apply mt-1;
+  }
+
+  .cw-test-result {
+    @apply mt-3 border rounded-lg p-2.5;
+  }
+
+  .cw-test-result.pass {
+    @apply border-[#2f5c47] text-[#a1efc9];
+    background: rgba(46, 166, 111, 0.12);
+  }
+
+  .cw-test-result.fail {
+    @apply border-[#603333] text-[#efb3b3];
+    background: rgba(219, 94, 94, 0.12);
+  }
+
+  .cw-contest-summary {
+    @apply mt-2 text-xs uppercase tracking-wide text-text-muted;
+  }
+
   .cw-remote-cursor {
     border-left: 2px solid #f1f1f1;
   }
@@ -726,6 +864,19 @@ a {
     .cw-auth-art { @apply min-h-[110px]; }
     .cw-editor-layout { @apply grid-cols-1; }
     .cw-editor-main { @apply grid-rows-[minmax(360px,1fr)_235px]; }
+    .cw-contest-layout {
+      @apply grid-cols-1;
+      grid-template-rows: auto auto minmax(340px, 1fr) 245px;
+      min-height: 0;
+    }
+    .cw-contest-list {
+      @apply flex-row justify-start;
+      grid-row: auto;
+    }
+    .cw-contest-statement {
+      grid-row: auto;
+      max-height: none;
+    }
   }
 
   @media (max-width: 760px) {

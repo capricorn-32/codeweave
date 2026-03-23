@@ -42,7 +42,12 @@ const Navbar: React.FC = () => {
 
   const handleCreateContent = () => {
     setMenuOpen(false);
-    navigate('/dashboard');
+    navigate('/contest?mode=create');
+  };
+
+  const handleOpenContest = () => {
+    setMenuOpen(false);
+    navigate('/contest?mode=create');
   };
 
   return (
@@ -69,6 +74,9 @@ const Navbar: React.FC = () => {
               <div className="cw-settings-menu" role="menu" aria-label="Settings menu">
                 <button type="button" role="menuitem" className="cw-settings-item" onClick={handleCreateContent}>
                   Create Content
+                </button>
+                <button type="button" role="menuitem" className="cw-settings-item" onClick={handleOpenContest}>
+                  Contest Arena
                 </button>
                 <button type="button" role="menuitem" className="cw-settings-item" onClick={handleLogout}>
                   Sign out
