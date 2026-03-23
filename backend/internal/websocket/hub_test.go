@@ -1,11 +1,9 @@
-package infrastructure
+package websocket
 
 import (
 	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/codeweave/backend/internal/domain"
 )
 
 type fakeConn struct{}
@@ -18,12 +16,12 @@ func (f *fakeConn) SetWriteDeadline(time.Time) error  { return nil }
 func (f *fakeConn) SetPongHandler(func(string) error) {}
 
 func TestWebSocketHubBroadcastBySession(t *testing.T) {
-	hub := NewWebSocketHub()
+	hub := NewHub()
 	go hub.Run()
 
-	sender := &WSClient{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s1", UserID: "u1", Username: "alice"}
-	receiver := &WSClient{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s1", UserID: "u2", Username: "bob"}
-	other := &WSClient{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s2", UserID: "u3", Username: "eve"}
+	sender := &Client{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s1", UserID: "u1", Username: "alice"}
+	receiver := &Client{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s1", UserID: "u2", Username: "bob"}
+	other := &Client{Hub: hub, Conn: &fakeConn{}, Send: make(chan []byte, 8), SessionID: "s2", UserID: "u3", Username: "eve"}
 
 	hub.register <- sender
 	hub.register <- receiver
@@ -42,13 +40,13 @@ func TestWebSocketHubBroadcastBySession(t *testing.T) {
 	drain(receiver.Send)
 	drain(other.Send)
 
-	hub.Publish("s1", domain.WSMessage{Type: "edit", SessionID: "s1", UserID: "u1", Username: "alice", Data: "x", Timestamp: time.Now().UTC()}, sender)
+	hub.Publish("s1", Message{Type: "edit", SessionID: "s1", UserID: "u1", Username: "alice", Data: "x", Timestamp: time.Now().UTC()}, sender)
 
 	deadline := time.After(time.Second)
 	for {
 		select {
 		case raw := <-receiver.Send:
-			var got domain.WSMessage
+			var got Message
 			if err := json.Unmarshal(raw, &got); err != nil {
 				t.Fatalf("unmarshal failed: %v", err)
 			}
@@ -67,7 +65,7 @@ done:
 	for {
 		select {
 		case raw := <-sender.Send:
-			var got domain.WSMessage
+			var got Message
 			_ = json.Unmarshal(raw, &got)
 			if got.Type == "edit" {
 				t.Fatalf("sender should not get own edit broadcast")
@@ -81,7 +79,7 @@ checkOther:
 	for {
 		select {
 		case raw := <-other.Send:
-			var got domain.WSMessage
+			var got Message
 			_ = json.Unmarshal(raw, &got)
 			if got.Type == "edit" {
 				t.Fatalf("other session should not get edit message")

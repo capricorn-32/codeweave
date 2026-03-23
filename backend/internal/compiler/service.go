@@ -1,4 +1,4 @@
-package infrastructure
+package compiler
 
 import (
 	"bytes"
@@ -10,12 +10,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/codeweave/backend/internal/domain"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 )
 
-// CompileService implements domain.CompileService.
-type CompileService struct {
+// Service defines compile operations.
+type Service interface {
+	CompileCpp(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
+	CompilePython(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
+}
+
+type service struct {
 	cpptimeout    int
 	pythontimeout int
 }
@@ -49,16 +53,16 @@ func normalizeCppCode(code string) string {
 	return code
 }
 
-// NewCompileService creates a new compile service.
-func NewCompileService(cppTimeout, pythonTimeout int) *CompileService {
-	return &CompileService{
+// NewService creates a new compile service.
+func NewService(cppTimeout, pythonTimeout int) Service {
+	return &service{
 		cpptimeout:    cppTimeout,
 		pythontimeout: pythonTimeout,
 	}
 }
 
 // CompileCpp compiles and executes C++ code.
-func (s *CompileService) CompileCpp(ctx context.Context, req *domain.CompileRequest) (*domain.CompileResponse, error) {
+func (s *service) CompileCpp(ctx context.Context, req *CompileRequest) (*CompileResponse, error) {
 	if req.Code == "" {
 		return nil, apperrors.NewValidationError("code is required")
 	}
@@ -85,7 +89,7 @@ func (s *CompileService) CompileCpp(ctx context.Context, req *domain.CompileRequ
 
 	if err := compileCmd.Run(); err != nil {
 		elapsedTime := time.Since(startTime).Milliseconds()
-		return &domain.CompileResponse{
+		return &CompileResponse{
 			Success: false,
 			Error:   fmt.Sprintf("Compilation error: %s", compileStderr.String()),
 			Time:    elapsedTime,
@@ -108,7 +112,7 @@ func (s *CompileService) CompileCpp(ctx context.Context, req *domain.CompileRequ
 	if err := execCmd.Run(); err != nil {
 		if execCtx.Err() == context.DeadlineExceeded {
 			elapsedTime := time.Since(startTime).Milliseconds()
-			return &domain.CompileResponse{
+			return &CompileResponse{
 				Success: false,
 				Error:   fmt.Sprintf("Execution timeout (limit: %d seconds)", s.cpptimeout),
 				Time:    elapsedTime,
@@ -130,7 +134,7 @@ func (s *CompileService) CompileCpp(ctx context.Context, req *domain.CompileRequ
 		output = "Program executed successfully with no output"
 	}
 
-	return &domain.CompileResponse{
+	return &CompileResponse{
 		Success: true,
 		Output:  output,
 		Time:    elapsedTime,
@@ -138,7 +142,7 @@ func (s *CompileService) CompileCpp(ctx context.Context, req *domain.CompileRequ
 }
 
 // CompilePython compiles and executes Python code.
-func (s *CompileService) CompilePython(ctx context.Context, req *domain.CompileRequest) (*domain.CompileResponse, error) {
+func (s *service) CompilePython(ctx context.Context, req *CompileRequest) (*CompileResponse, error) {
 	if req.Code == "" {
 		return nil, apperrors.NewValidationError("code is required")
 	}
@@ -172,7 +176,7 @@ func (s *CompileService) CompilePython(ctx context.Context, req *domain.CompileR
 	if err := cmd.Run(); err != nil {
 		if execCtx.Err() == context.DeadlineExceeded {
 			elapsedTime := time.Since(startTime).Milliseconds()
-			return &domain.CompileResponse{
+			return &CompileResponse{
 				Success: false,
 				Error:   fmt.Sprintf("Execution timeout (limit: %d seconds)", s.pythontimeout),
 				Time:    elapsedTime,
@@ -194,7 +198,7 @@ func (s *CompileService) CompilePython(ctx context.Context, req *domain.CompileR
 		output = "Script executed successfully with no output"
 	}
 
-	return &domain.CompileResponse{
+	return &CompileResponse{
 		Success: true,
 		Output:  output,
 		Time:    elapsedTime,

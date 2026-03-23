@@ -1,21 +1,19 @@
-package handler
+package file
 
 import (
-	"fmt"
 	"net/http"
 
-	"github.com/codeweave/backend/internal/domain"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
 )
 
 // FileHandler handles file endpoints
 type FileHandler struct {
-	fileService domain.FileService
+	fileService Service
 }
 
-// NewFileHandler creates a new file handler
-func NewFileHandler(fileService domain.FileService) *FileHandler {
+// NewHandler creates a new file handler
+func NewHandler(fileService Service) *FileHandler {
 	return &FileHandler{
 		fileService: fileService,
 	}
@@ -178,52 +176,4 @@ func (h *FileHandler) GetFileVersions(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, versions)
-}
-
-// CompileHandler handles code compilation endpoints
-type CompileHandler struct {
-	compileService domain.CompileService
-}
-
-// NewCompileHandler creates a new compile handler
-func NewCompileHandler(compileService domain.CompileService) *CompileHandler {
-	return &CompileHandler{
-		compileService: compileService,
-	}
-}
-
-// CompileCpp compiles C++ code
-func (h *CompileHandler) CompileCpp(c *gin.Context) {
-	var req domain.CompileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	result, err := h.compileService.CompileCpp(c.Request.Context(), &req)
-	if err != nil {
-		appErr := apperrors.GetAppError(err)
-		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
-		return
-	}
-	fmt.Println(result)
-	c.JSON(http.StatusOK, result)
-}
-
-// CompilePython compiles Python code
-func (h *CompileHandler) CompilePython(c *gin.Context) {
-	var req domain.CompileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	result, err := h.compileService.CompilePython(c.Request.Context(), &req)
-	if err != nil {
-		appErr := apperrors.GetAppError(err)
-		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
-		return
-	}
-
-	c.JSON(http.StatusOK, result)
 }

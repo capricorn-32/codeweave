@@ -1,24 +1,24 @@
-package handler
+package session
 
 import (
 	"fmt"
 	"net/http"
 	"time"
 
-	"github.com/codeweave/backend/internal/domain"
-	"github.com/codeweave/backend/internal/infrastructure"
+	"github.com/codeweave/backend/internal/file"
+	"github.com/codeweave/backend/internal/websocket"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
 )
 
-type SessionHandler struct {
-	sessionService domain.SessionService
-	fileService    domain.FileService
-	wsHub          *infrastructure.WebSocketHub
+type Handler struct {
+	sessionService Service
+	fileService    file.Service
+	wsHub          *websocket.Hub
 }
 
-func NewSessionHandler(sessionService domain.SessionService, fileService domain.FileService, wsHub *infrastructure.WebSocketHub) *SessionHandler {
-	return &SessionHandler{sessionService: sessionService, fileService: fileService, wsHub: wsHub}
+func NewHandler(sessionService Service, fileService file.Service, wsHub *websocket.Hub) *Handler {
+	return &Handler{sessionService: sessionService, fileService: fileService, wsHub: wsHub}
 }
 
 type CreateSessionRequest struct {
@@ -43,11 +43,11 @@ type CollaboratorResponse struct {
 }
 
 type PresenceResponse struct {
-	ConnectedCount int                           `json:"connected_count"`
-	Users          []infrastructure.PresenceUser `json:"users"`
+	ConnectedCount int                      `json:"connected_count"`
+	Users          []websocket.PresenceUser `json:"users"`
 }
 
-func (h *SessionHandler) CreateSession(c *gin.Context) {
+func (h *Handler) CreateSession(c *gin.Context) {
 	userID := c.GetString("user_id")
 	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -84,7 +84,7 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	c.JSON(http.StatusCreated, session)
 }
 
-func (h *SessionHandler) ListSessions(c *gin.Context) {
+func (h *Handler) ListSessions(c *gin.Context) {
 	userID := c.GetString("user_id")
 	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -101,7 +101,7 @@ func (h *SessionHandler) ListSessions(c *gin.Context) {
 	c.JSON(http.StatusOK, sessions)
 }
 
-func (h *SessionHandler) GetSession(c *gin.Context) {
+func (h *Handler) GetSession(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
@@ -129,7 +129,7 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
-func (h *SessionHandler) UpdateSession(c *gin.Context) {
+func (h *Handler) UpdateSession(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
@@ -161,7 +161,7 @@ func (h *SessionHandler) UpdateSession(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
-func (h *SessionHandler) DeleteSession(c *gin.Context) {
+func (h *Handler) DeleteSession(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
@@ -177,7 +177,7 @@ func (h *SessionHandler) DeleteSession(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (h *SessionHandler) AddCollaborator(c *gin.Context) {
+func (h *Handler) AddCollaborator(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
@@ -199,7 +199,7 @@ func (h *SessionHandler) AddCollaborator(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"message": "collaborator added"})
 }
 
-func (h *SessionHandler) GetCollaborators(c *gin.Context) {
+func (h *Handler) GetCollaborators(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})
@@ -235,7 +235,7 @@ func (h *SessionHandler) GetCollaborators(c *gin.Context) {
 	c.JSON(http.StatusOK, responses)
 }
 
-func (h *SessionHandler) ListSessionPresence(c *gin.Context) {
+func (h *Handler) ListSessionPresence(c *gin.Context) {
 	userID := c.GetString("user_id")
 	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -254,7 +254,7 @@ func (h *SessionHandler) ListSessionPresence(c *gin.Context) {
 	for _, session := range sessions {
 		users := snapshot[session.ID]
 		if users == nil {
-			users = []infrastructure.PresenceUser{}
+			users = []websocket.PresenceUser{}
 		}
 
 		response[session.ID] = PresenceResponse{
@@ -266,7 +266,7 @@ func (h *SessionHandler) ListSessionPresence(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func (h *SessionHandler) GetSessionPresence(c *gin.Context) {
+func (h *Handler) GetSessionPresence(c *gin.Context) {
 	sessionID := c.Param("id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session ID is required"})

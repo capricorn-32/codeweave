@@ -1,21 +1,21 @@
-package handler
+package user
 
 import (
 	"net/http"
 	"time"
 
-	"github.com/codeweave/backend/internal/domain"
+	"github.com/codeweave/backend/internal/auth"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
 )
 
-type AuthHandler struct {
-	userService domain.UserService
-	tokenMgr    domain.TokenManager
+type Handler struct {
+	userService Service
+	tokenMgr    auth.TokenManager
 }
 
-func NewAuthHandler(userService domain.UserService, tokenMgr domain.TokenManager) *AuthHandler {
-	return &AuthHandler{userService: userService, tokenMgr: tokenMgr}
+func NewHandler(userService Service, tokenMgr auth.TokenManager) *Handler {
+	return &Handler{userService: userService, tokenMgr: tokenMgr}
 }
 
 type SignupRequest struct {
@@ -30,12 +30,12 @@ type SigninRequest struct {
 }
 
 type AuthResponse struct {
-	User         *domain.User `json:"user"`
-	AccessToken  string       `json:"access_token"`
-	RefreshToken string       `json:"refresh_token"`
+	User         *User  `json:"user"`
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
 }
 
-func (h *AuthHandler) Signup(c *gin.Context) {
+func (h *Handler) Signup(c *gin.Context) {
 	var req SignupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -64,7 +64,7 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 	c.JSON(http.StatusCreated, AuthResponse{User: user, AccessToken: accessToken, RefreshToken: refreshToken})
 }
 
-func (h *AuthHandler) Signin(c *gin.Context) {
+func (h *Handler) Signin(c *gin.Context) {
 	var req SigninRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -93,7 +93,7 @@ func (h *AuthHandler) Signin(c *gin.Context) {
 	c.JSON(http.StatusOK, AuthResponse{User: user, AccessToken: accessToken, RefreshToken: refreshToken})
 }
 
-func (h *AuthHandler) GetMe(c *gin.Context) {
+func (h *Handler) GetMe(c *gin.Context) {
 	userID := c.GetString("user_id")
 	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
@@ -109,7 +109,7 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 	c.JSON(http.StatusOK, user)
 }
 
-func (h *AuthHandler) UpdateMe(c *gin.Context) {
+func (h *Handler) UpdateMe(c *gin.Context) {
 	userID := c.GetString("user_id")
 	if userID == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})

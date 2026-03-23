@@ -1,4 +1,4 @@
-package infrastructure
+package auth
 
 import (
 	"fmt"
@@ -7,18 +7,31 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTTokenManager handles JWT token operations
-type JWTTokenManager struct {
+type TokenIssuer interface {
+	GenerateToken(userID string, expiresIn time.Duration) (string, error)
+}
+
+type TokenValidator interface {
+	ValidateToken(token string) (string, error)
+}
+
+type TokenManager interface {
+	TokenIssuer
+	TokenValidator
+}
+
+// Manager handles JWT token operations.
+type Manager struct {
 	secret string
 }
 
-// NewJWTTokenManager creates a new JWT token manager
-func NewJWTTokenManager(secret string) *JWTTokenManager {
-	return &JWTTokenManager{secret: secret}
+// NewManager creates a new JWT token manager.
+func NewManager(secret string) *Manager {
+	return &Manager{secret: secret}
 }
 
-// GenerateToken creates a new JWT token
-func (tm *JWTTokenManager) GenerateToken(userID string, expiresIn time.Duration) (string, error) {
+// GenerateToken creates a new JWT token.
+func (m *Manager) GenerateToken(userID string, expiresIn time.Duration) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"user_id": userID,
@@ -27,7 +40,7 @@ func (tm *JWTTokenManager) GenerateToken(userID string, expiresIn time.Duration)
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString([]byte(tm.secret))
+	tokenString, err := token.SignedString([]byte(m.secret))
 	if err != nil {
 		return "", fmt.Errorf("failed to sign token: %w", err)
 	}
@@ -35,13 +48,13 @@ func (tm *JWTTokenManager) GenerateToken(userID string, expiresIn time.Duration)
 	return tokenString, nil
 }
 
-// ValidateToken validates a JWT token and returns the user ID
-func (tm *JWTTokenManager) ValidateToken(tokenString string) (string, error) {
+// ValidateToken validates a JWT token and returns the user ID.
+func (m *Manager) ValidateToken(tokenString string) (string, error) {
 	token, err := jwt.ParseWithClaims(tokenString, jwt.MapClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(tm.secret), nil
+		return []byte(m.secret), nil
 	})
 
 	if err != nil {

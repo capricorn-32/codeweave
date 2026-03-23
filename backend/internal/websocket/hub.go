@@ -1,4 +1,4 @@
-package infrastructure
+package websocket
 
 import (
 	"encoding/json"
@@ -6,33 +6,26 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/codeweave/backend/internal/domain"
 )
 
 type wsEnvelope struct {
 	SessionID string
-	Payload   domain.WSMessage
-	Sender    *WSClient
+	Payload   Message
+	Sender    *Client
 }
 
-type PresenceUser struct {
-	UserID   string `json:"user_id"`
-	Username string `json:"username"`
-}
-
-type WebSocketHub struct {
-	clients       map[string]map[*WSClient]struct{}
-	register      chan *WSClient
-	unregister    chan *WSClient
+type Hub struct {
+	clients       map[string]map[*Client]struct{}
+	register      chan *Client
+	unregister    chan *Client
 	broadcast     chan wsEnvelope
 	mu            sync.RWMutex
 	maxMessageLen int
 }
 
-type WSClient struct {
-	Hub       *WebSocketHub
-	Conn      WSConn
+type Client struct {
+	Hub       *Hub
+	Conn      Conn
 	Send      chan []byte
 	SessionID string
 	ClientID  string
@@ -40,7 +33,7 @@ type WSClient struct {
 	Username  string
 }
 
-type WSConn interface {
+type Conn interface {
 	ReadMessage() (messageType int, p []byte, err error)
 	WriteMessage(messageType int, data []byte) error
 	Close() error
@@ -56,17 +49,17 @@ const (
 	defaultMaxSize = 1 << 20
 )
 
-func NewWebSocketHub() *WebSocketHub {
-	return &WebSocketHub{
-		clients:       make(map[string]map[*WSClient]struct{}),
-		register:      make(chan *WSClient),
-		unregister:    make(chan *WSClient),
+func NewHub() *Hub {
+	return &Hub{
+		clients:       make(map[string]map[*Client]struct{}),
+		register:      make(chan *Client),
+		unregister:    make(chan *Client),
 		broadcast:     make(chan wsEnvelope, 128),
 		maxMessageLen: defaultMaxSize,
 	}
 }
 
-func (h *WebSocketHub) RunClient(client *WSClient) {
+func (h *Hub) RunClient(client *Client) {
 	h.register <- client
 	go client.WritePump()
 	go client.ReadPump()
@@ -74,18 +67,18 @@ func (h *WebSocketHub) RunClient(client *WSClient) {
 
 // Additional methods and logic for WebSocketHub can go here
 
-func (h *WebSocketHub) Run() {
+func (h *Hub) Run() {
 	for {
 		select {
 		case client := <-h.register:
 			h.mu.Lock()
 			if _, ok := h.clients[client.SessionID]; !ok {
-				h.clients[client.SessionID] = make(map[*WSClient]struct{})
+				h.clients[client.SessionID] = make(map[*Client]struct{})
 			}
 			h.clients[client.SessionID][client] = struct{}{}
 			h.mu.Unlock()
 
-			joined := domain.WSMessage{
+			joined := Message{
 				Type:      "join",
 				SessionID: client.SessionID,
 				ClientID:  client.ClientID,
@@ -97,7 +90,7 @@ func (h *WebSocketHub) Run() {
 
 		case client := <-h.unregister:
 			h.removeClient(client)
-			left := domain.WSMessage{
+			left := Message{
 				Type:      "leave",
 				SessionID: client.SessionID,
 				ClientID:  client.ClientID,
@@ -125,11 +118,11 @@ func (h *WebSocketHub) Run() {
 	}
 }
 
-func (h *WebSocketHub) Publish(sessionID string, payload domain.WSMessage, sender *WSClient) {
+func (h *Hub) Publish(sessionID string, payload Message, sender *Client) {
 	h.broadcast <- wsEnvelope{SessionID: sessionID, Payload: payload, Sender: sender}
 }
 
-func (h *WebSocketHub) removeClient(client *WSClient) {
+func (h *Hub) removeClient(client *Client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -144,7 +137,7 @@ func (h *WebSocketHub) removeClient(client *WSClient) {
 	}
 }
 
-func (h *WebSocketHub) SessionPresence(sessionID string) []PresenceUser {
+func (h *Hub) SessionPresence(sessionID string) []PresenceUser {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
@@ -172,7 +165,7 @@ func (h *WebSocketHub) SessionPresence(sessionID string) []PresenceUser {
 	return result
 }
 
-func (h *WebSocketHub) PresenceSnapshot() map[string][]PresenceUser {
+func (h *Hub) PresenceSnapshot() map[string][]PresenceUser {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
@@ -200,7 +193,7 @@ func (h *WebSocketHub) PresenceSnapshot() map[string][]PresenceUser {
 	return snapshot
 }
 
-func (c *WSClient) ReadPump() {
+func (c *Client) ReadPump() {
 	defer func() {
 		c.Hub.unregister <- c
 		_ = c.Conn.Close()
@@ -221,7 +214,7 @@ func (c *WSClient) ReadPump() {
 			continue
 		}
 
-		var msg domain.WSMessage
+		var msg Message
 		if err := json.Unmarshal(data, &msg); err != nil {
 			continue
 		}
@@ -235,7 +228,7 @@ func (c *WSClient) ReadPump() {
 	}
 }
 
-func (c *WSClient) WritePump() {
+func (c *Client) WritePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
 		ticker.Stop()
@@ -262,7 +255,7 @@ func (c *WSClient) WritePump() {
 	}
 }
 
-func mustMarshal(msg domain.WSMessage) []byte {
+func mustMarshal(msg Message) []byte {
 	b, err := json.Marshal(msg)
 	if err != nil {
 		return []byte(`{"type":"error","data":"marshal_failure"}`)
@@ -270,8 +263,8 @@ func mustMarshal(msg domain.WSMessage) []byte {
 	return b
 }
 
-func normalizeInboundMessage(msg domain.WSMessage, client *WSClient) (domain.WSMessage, bool) {
-	normalized := domain.WSMessage{
+func normalizeInboundMessage(msg Message, client *Client) (Message, bool) {
+	normalized := Message{
 		Type:      msg.Type,
 		SessionID: client.SessionID,
 		FileID:    msg.FileID,
@@ -285,26 +278,26 @@ func normalizeInboundMessage(msg domain.WSMessage, client *WSClient) (domain.WSM
 	case "code_update":
 		content, ok := extractCodeContent(msg.Data)
 		if !ok {
-			return domain.WSMessage{}, false
+			return Message{}, false
 		}
 		normalized.Data = map[string]interface{}{"content": content}
 		return normalized, true
 	case "cursor_update":
 		cursorData, ok := extractCursorData(msg.Data)
 		if !ok {
-			return domain.WSMessage{}, false
+			return Message{}, false
 		}
 		normalized.Data = cursorData
 		return normalized, true
 	case "chat_message":
 		text, ok := extractChatText(msg.Data)
 		if !ok {
-			return domain.WSMessage{}, false
+			return Message{}, false
 		}
 		normalized.Data = map[string]interface{}{"text": text}
 		return normalized, true
 	default:
-		return domain.WSMessage{}, false
+		return Message{}, false
 	}
 }
 

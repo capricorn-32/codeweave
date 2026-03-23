@@ -1,31 +1,38 @@
-package infrastructure
+package user
 
 import (
 	"context"
 	"time"
 
-	"github.com/codeweave/backend/internal/domain"
+	"github.com/codeweave/backend/internal/auth"
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
-// UserService implements domain.UserService.
-type UserService struct {
-	userRepo domain.UserRepository
-	tokenMgr domain.TokenManager
+// Service defines user business operations.
+type Service interface {
+	Register(ctx context.Context, email, username, password string) (*User, error)
+	Authenticate(ctx context.Context, email, password string) (*User, error)
+	GetUser(ctx context.Context, id string) (*User, error)
+	UpdateUser(ctx context.Context, user *User) error
 }
 
-// NewUserService creates a new user service.
-func NewUserService(userRepo domain.UserRepository, tokenMgr domain.TokenManager) *UserService {
-	return &UserService{
+type service struct {
+	userRepo Repository
+	tokenMgr auth.TokenManager
+}
+
+// NewService creates a new user service.
+func NewService(userRepo Repository, tokenMgr auth.TokenManager) Service {
+	return &service{
 		userRepo: userRepo,
 		tokenMgr: tokenMgr,
 	}
 }
 
 // Register registers a new user.
-func (s *UserService) Register(ctx context.Context, email, username, password string) (*domain.User, error) {
+func (s *service) Register(ctx context.Context, email, username, password string) (*User, error) {
 	if email == "" || username == "" || password == "" {
 		return nil, apperrors.NewValidationError("email, username, and password are required")
 	}
@@ -39,7 +46,7 @@ func (s *UserService) Register(ctx context.Context, email, username, password st
 		return nil, apperrors.NewInternalError("failed to hash password", err)
 	}
 
-	user := &domain.User{
+	user := &User{
 		ID:           uuid.New().String(),
 		Email:        email,
 		Username:     username,
@@ -57,7 +64,7 @@ func (s *UserService) Register(ctx context.Context, email, username, password st
 }
 
 // Authenticate authenticates a user with email and password.
-func (s *UserService) Authenticate(ctx context.Context, email, password string) (*domain.User, error) {
+func (s *service) Authenticate(ctx context.Context, email, password string) (*User, error) {
 	if email == "" || password == "" {
 		return nil, apperrors.NewValidationError("email and password are required")
 	}
@@ -77,12 +84,12 @@ func (s *UserService) Authenticate(ctx context.Context, email, password string) 
 }
 
 // GetUser gets a user by ID.
-func (s *UserService) GetUser(ctx context.Context, id string) (*domain.User, error) {
+func (s *service) GetUser(ctx context.Context, id string) (*User, error) {
 	return s.userRepo.GetByID(ctx, id)
 }
 
 // UpdateUser updates a user.
-func (s *UserService) UpdateUser(ctx context.Context, user *domain.User) error {
+func (s *service) UpdateUser(ctx context.Context, user *User) error {
 	user.UpdatedAt = time.Now()
 	return s.userRepo.Update(ctx, user)
 }

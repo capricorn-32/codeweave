@@ -1,12 +1,12 @@
-package infrastructure
+package auth
 
 import (
 	"testing"
 	"time"
 )
 
-func TestJWTTokenManagerGenerateAndValidate(t *testing.T) {
-	mgr := NewJWTTokenManager("test-secret")
+func TestTokenManagerGenerateAndValidate(t *testing.T) {
+	mgr := NewManager("test-secret")
 
 	tok, err := mgr.GenerateToken("user-123", time.Minute)
 	if err != nil {
@@ -22,8 +22,8 @@ func TestJWTTokenManagerGenerateAndValidate(t *testing.T) {
 	}
 }
 
-func TestJWTTokenManagerValidateInvalidToken(t *testing.T) {
-	mgr := NewJWTTokenManager("test-secret")
+func TestTokenManagerValidateInvalidToken(t *testing.T) {
+	mgr := NewManager("test-secret")
 	if _, err := mgr.ValidateToken("bad-token"); err == nil {
 		t.Fatalf("expected validation error for invalid token")
 	}

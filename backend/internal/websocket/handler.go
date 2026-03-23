@@ -1,4 +1,4 @@
-package handler
+package websocket
 
 import (
 	"crypto/rand"
@@ -6,20 +6,19 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/codeweave/backend/internal/domain"
-	"github.com/codeweave/backend/internal/infrastructure"
+	"github.com/codeweave/backend/internal/auth"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
 
-type WebSocketHandler struct {
-	hub      *infrastructure.WebSocketHub
-	tokenMgr domain.TokenManager
+type Handler struct {
+	hub      *Hub
+	tokenMgr auth.TokenManager
 	upgrader websocket.Upgrader
 }
 
-func NewWebSocketHandler(hub *infrastructure.WebSocketHub, tokenMgr domain.TokenManager) *WebSocketHandler {
-	return &WebSocketHandler{
+func NewHandler(hub *Hub, tokenMgr auth.TokenManager) *Handler {
+	return &Handler{
 		hub:      hub,
 		tokenMgr: tokenMgr,
 		upgrader: websocket.Upgrader{
@@ -32,7 +31,7 @@ func NewWebSocketHandler(hub *infrastructure.WebSocketHub, tokenMgr domain.Token
 	}
 }
 
-func (h *WebSocketHandler) ServeWS(c *gin.Context) {
+func (h *Handler) ServeWS(c *gin.Context) {
 	sessionID := c.Param("session_id")
 	if sessionID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "session_id is required"})
@@ -66,7 +65,7 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 		return
 	}
 
-	client := &infrastructure.WSClient{
+	client := &Client{
 		Hub:       h.hub,
 		Conn:      conn,
 		Send:      make(chan []byte, 256),
@@ -76,7 +75,7 @@ func (h *WebSocketHandler) ServeWS(c *gin.Context) {
 		Username:  username,
 	}
 
-	h.hub.Publish(sessionID, domain.WSMessage{
+	h.hub.Publish(sessionID, Message{
 		Type:      "system",
 		SessionID: sessionID,
 		ClientID:  clientID,

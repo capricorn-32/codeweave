@@ -9,11 +9,14 @@ import (
 	"os/signal"
 	"time"
 
+	"github.com/codeweave/backend/internal/auth"
+	"github.com/codeweave/backend/internal/compiler"
 	"github.com/codeweave/backend/internal/config"
-	"github.com/codeweave/backend/internal/handler"
-	"github.com/codeweave/backend/internal/infrastructure"
-	"github.com/codeweave/backend/internal/middleware"
-	"github.com/gin-gonic/gin"
+	"github.com/codeweave/backend/internal/db"
+	"github.com/codeweave/backend/internal/file"
+	"github.com/codeweave/backend/internal/session"
+	"github.com/codeweave/backend/internal/user"
+	"github.com/codeweave/backend/internal/websocket"
 )
 
 func main() {
@@ -21,107 +24,57 @@ func main() {
 	cfg := config.Load()
 
 	// Initialize database
-	db, err := infrastructure.NewDatabase(cfg.DSN(), cfg.Database.MaxConns)
+	database, err := db.NewDatabase(cfg.DSN(), cfg.Database.MaxConns)
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
-	defer db.Close()
+	defer database.Close()
 
 	// Initialize schema
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if err := db.InitializeSchema(ctx); err != nil {
+	if err := database.InitializeSchema(ctx); err != nil {
 		cancel()
 		log.Fatalf("Failed to initialize schema: %v", err)
 	}
 	cancel()
 
 	// Initialize repositories
-	userRepo := infrastructure.NewUserRepository(db)
-	sessionRepo := infrastructure.NewSessionRepository(db)
-	fileRepo := infrastructure.NewFileRepository(db)
-	collabRepo := infrastructure.NewCollaboratorRepository(db)
+	userRepo := user.NewRepository(database)
+	sessionRepo := session.NewRepository(database)
+	fileRepo := file.NewRepository(database)
+	collabRepo := session.NewCollaboratorRepository(database)
 
 	// Initialize token manager
-	tokenMgr := infrastructure.NewJWTTokenManager(cfg.JWT.Secret)
+	tokenMgr := auth.NewManager(cfg.JWT.Secret)
 
 	// Initialize services
-	userService := infrastructure.NewUserService(userRepo, tokenMgr)
-	sessionService := infrastructure.NewSessionService(sessionRepo, collabRepo, userRepo)
-	fileService := infrastructure.NewFileService(fileRepo, collabRepo, sessionRepo)
-	compileService := infrastructure.NewCompileService(
+	userService := user.NewService(userRepo, tokenMgr)
+	sessionService := session.NewService(sessionRepo, collabRepo, userRepo)
+	fileService := file.NewService(fileRepo, sessionRepo)
+	compileService := compiler.NewService(
 		cfg.Compiler.CppTimeout,
 		cfg.Compiler.PythonTimeout,
 	)
-	wsHub := infrastructure.NewWebSocketHub()
+	wsHub := websocket.NewHub()
 	go wsHub.Run()
 
 	// Initialize handlers
-	authHandler := handler.NewAuthHandler(userService, tokenMgr)
-	sessionHandler := handler.NewSessionHandler(sessionService, fileService, wsHub)
-	fileHandler := handler.NewFileHandler(fileService)
-	compileHandler := handler.NewCompileHandler(compileService)
-	wsHandler := handler.NewWebSocketHandler(wsHub, tokenMgr)
+	authHandler := user.NewHandler(userService, tokenMgr)
+	sessionHandler := session.NewHandler(sessionService, fileService, wsHub)
+	fileHandler := file.NewHandler(fileService)
+	compileHandler := compiler.NewHandler(compileService)
+	wsHandler := websocket.NewHandler(wsHub, tokenMgr)
 
-	// Setup router
-	if !cfg.IsDevelopment() {
-		gin.SetMode(gin.ReleaseMode)
-	}
-
-	router := gin.Default()
-
-	// Apply middlewares
-	router.Use(middleware.CORSMiddleware())
-	router.Use(middleware.LoggingMiddleware())
-	router.Use(middleware.ErrorHandlingMiddleware())
-
-	// Health check
-	router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-	router.GET("/ws/:session_id", wsHandler.ServeWS)
-
-	// Auth routes (no auth required)
-	auth := router.Group("/api/v1/auth")
-	{
-		auth.POST("/signup", authHandler.Signup)
-		auth.POST("/signin", authHandler.Signin)
-	}
-
-	// Protected routes
-	api := router.Group("/api/v1")
-	api.Use(middleware.AuthMiddleware(tokenMgr))
-	{
-		// User routes
-		api.GET("/auth/me", authHandler.GetMe)
-		api.PUT("/auth/me", authHandler.UpdateMe)
-
-		// Session routes
-		api.POST("/sessions", sessionHandler.CreateSession)
-		api.GET("/sessions", sessionHandler.ListSessions)
-		api.GET("/sessions/presence", sessionHandler.ListSessionPresence)
-		api.GET("/sessions/:id", sessionHandler.GetSession)
-		api.GET("/sessions/:id/presence", sessionHandler.GetSessionPresence)
-		api.PUT("/sessions/:id", sessionHandler.UpdateSession)
-		api.DELETE("/sessions/:id", sessionHandler.DeleteSession)
-		api.POST("/sessions/:id/collaborators", sessionHandler.AddCollaborator)
-		api.GET("/sessions/:id/collaborators", sessionHandler.GetCollaborators)
-
-		sessionGroup := api.Group("/sessions/:id")
-		sessionGroup.Use(middleware.SessionAccessMiddleware(sessionService))
-		{
-			// File routes
-			sessionGroup.POST("/files", fileHandler.CreateFile)
-			sessionGroup.GET("/files", fileHandler.ListFiles)
-			sessionGroup.GET("/files/:file_id", fileHandler.GetFile)
-			sessionGroup.PUT("/files/:file_id", fileHandler.UpdateFile)
-			sessionGroup.DELETE("/files/:file_id", fileHandler.DeleteFile)
-			sessionGroup.GET("/files/:file_id/versions", fileHandler.GetFileVersions)
-
-			// Compile routes
-			sessionGroup.POST("/compile/cpp", compileHandler.CompileCpp)
-			sessionGroup.POST("/compile/python", compileHandler.CompilePython)
-		}
-	}
+	router := buildRouter(
+		cfg,
+		tokenMgr,
+		sessionService,
+		authHandler,
+		sessionHandler,
+		fileHandler,
+		compileHandler,
+		wsHandler,
+	)
 
 	// Create server
 	server := &http.Server{
