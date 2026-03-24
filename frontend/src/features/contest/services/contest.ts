@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { API_URL } from '../../../config';
 import { useAuthStore } from '../../auth/store/authStore';
-import { ContestProblem, ContestSummary, ContestViewResponse, ContestTestCase } from '../types';
+import { ContestProblem, ContestSummary, ContestViewResponse, ContestTestCase, Submission, SubmissionResult } from '../types';
 
 const client = axios.create({
   baseURL: API_URL,
@@ -33,8 +33,38 @@ export interface CreateProblemPayload {
   starter_code: string;
   function_name: string;
   sample_tests: ContestTestCase[];
+  hidden_tests: ContestTestCase[];
   correct_solution: string;
 }
+
+export interface SolveProblemPayload {
+  code: string;
+}
+
+const mapTestCase = (testCase: any): ContestTestCase => ({
+  id: testCase.id || '',
+  input: Array.isArray(testCase.input) ? testCase.input : [],
+  expected: Array.isArray(testCase.expected) ? testCase.expected : [],
+  case_type: testCase.case_type || 'sample',
+  explanation: testCase.explanation || '',
+  order: testCase.order || 1,
+});
+
+const mapProblemFromApi = (raw: any): ContestProblem => ({
+  id: raw.id,
+  contest_id: raw.contest_id,
+  title: raw.title,
+  difficulty: raw.difficulty || 'Easy',
+  statement: raw.statement || '',
+  inputFormat: raw.input_format || '',
+  outputFormat: raw.output_format || '',
+  constraints: Array.isArray(raw.constraints) ? raw.constraints : [],
+  examples: Array.isArray(raw.examples) ? raw.examples : [],
+  starterCode: raw.starter_code || '',
+  functionName: raw.function_name || 'solve',
+  sampleTests: (raw.sample_tests || []).map(mapTestCase),
+  hiddenTests: (raw.hidden_tests || []).map(mapTestCase),
+});
 
 export const contestService = {
   listUpcoming: () => client.get<ContestSummary[]>('/contests/upcoming'),
@@ -49,10 +79,12 @@ export const contestService = {
 
   deleteContest: (id: string) => client.delete<{ message: string }>(`/contests/${id}`),
 
-  createProblem: (contestId: string, payload: CreateProblemPayload, hiddenTestsZip: File) => {
+  createProblem: (contestId: string, payload: CreateProblemPayload, hiddenTestsZip?: File | null) => {
     const formData = new FormData();
     formData.append('problem_json', JSON.stringify(payload));
-    formData.append('hidden_tests_zip', hiddenTestsZip);
+    if (hiddenTestsZip) {
+      formData.append('hidden_tests_zip', hiddenTestsZip);
+    }
 
     return client.post<ContestProblem>(`/contests/${contestId}/problems`, formData, {
       headers: {
@@ -60,4 +92,28 @@ export const contestService = {
       },
     });
   },
+
+  // New API methods for problem solving
+  listProblems: (contestId: string) =>
+    client.get<ContestProblem[]>(`/contests/${contestId}/problems`).then((res) => ({
+      ...res,
+      data: Array.isArray(res.data) ? res.data.map(mapProblemFromApi) : [],
+    })),
+
+  getProblem: (contestId: string, problemId: string) =>
+    client.get<ContestProblem>(`/contests/${contestId}/problems/${problemId}`).then((res) => ({
+      ...res,
+      data: mapProblemFromApi(res.data),
+    })),
+
+  runSamples: (contestId: string, problemId: string, payload: SolveProblemPayload) =>
+    client.post<SubmissionResult>(`/contests/${contestId}/problems/${problemId}/run-sample`, payload),
+
+  submitSolution: (contestId: string, problemId: string, payload: SolveProblemPayload) =>
+    client.post<Submission>(`/contests/${contestId}/problems/${problemId}/submit`, payload),
+
+  listSubmissions: (contestId: string, problemId: string, limit: number = 20) =>
+    client.get<Submission[]>(`/contests/${contestId}/problems/${problemId}/submissions`, {
+      params: { limit },
+    }),
 };

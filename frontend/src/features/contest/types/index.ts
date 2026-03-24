@@ -2,9 +2,9 @@ export interface ContestTestCase {
   id: string;
   input: number[];
   expected: number[];
-  order?: number;
-  case_type?: 'sample' | 'hidden';
+  case_type: 'sample' | 'hidden';
   explanation?: string;
+  order?: number;
 }
 
 export interface ContestProblem {
@@ -66,4 +66,33 @@ export interface JudgeRunResult {
   passedCount: number;
   totalCount: number;
   results: JudgeCaseResult[];
+}
+
+export interface SubmissionCaseResult {
+  case_id: string;
+  case_type: string;
+  passed: boolean;
+  input: number[];
+  expected: number[];
+  received?: number[];
+  error?: string;
+}
+
+export interface SubmissionResult {
+  passed_count: number;
+  total_count: number;
+  results: SubmissionCaseResult[];
+}
+
+export interface Submission {
+  id: string;
+  contest_id: string;
+  problem_id: string;
+  user_id: string;
+  verdict: string;
+  passed_count: number;
+  total_count: number;
+  is_sample_run: boolean;
+  result: SubmissionResult;
+  created_at: string;
 }

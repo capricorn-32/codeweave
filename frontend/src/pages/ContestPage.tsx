@@ -3,7 +3,6 @@ import Editor from '@monaco-editor/react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { mockContestProblems } from '../features/contest/data/mockContest';
-import { contestJudge } from '../features/contest/services/judge';
 import { contestService } from '../features/contest/services/contest';
 import { ContestProblem, ContestTestCase, ContestViewResponse, JudgeRunResult } from '../features/contest/types';
 
@@ -24,7 +23,9 @@ const createEmptyTestCase = (kind: 'sample' | 'hidden'): ContestTestCase => ({
   id: createId(kind),
   input: [],
   expected: [],
+  case_type: kind,
   explanation: '',
+  order: 1,
 });
 
 const createEmptyProblem = (): ContestProblem => ({
@@ -62,6 +63,9 @@ const toLocalDateTime = (date: Date): string => {
 
 const fromLocalDateTime = (value: string): string => new Date(value).toISOString();
 
+const getEditorDraftKey = (contestId: string, problemId: string): string =>
+  `contest-editor-draft:${contestId || 'new'}:${problemId}`;
+
 type EditorLanguage = 'python' | 'cpp' | 'java';
 type EditorWordWrap = 'off' | 'on' | 'wordWrapColumn' | 'bounded';
 type EditorLineNumbers = 'on' | 'off' | 'relative' | 'interval';
@@ -78,9 +82,9 @@ const mapApiProblem = (raw: any): ContestProblem => {
     id: testCase.id || createId('test'),
     input: Array.isArray(testCase.input) ? testCase.input : [],
     expected: Array.isArray(testCase.expected) ? testCase.expected : [],
+    case_type: testCase.case_type || 'sample',
     explanation: testCase.explanation || '',
-    case_type: testCase.case_type,
-    order: testCase.order,
+    order: testCase.order || 1,
   });
 
   return {
@@ -180,11 +184,22 @@ const ContestPage: React.FC = () => {
 
   useEffect(() => {
     ensureArtifact(problem.id);
-    setCode(problem.starterCode);
+    const draftKey = getEditorDraftKey(activeContestId, problem.id);
+    const savedDraft = localStorage.getItem(draftKey);
+    setCode(savedDraft ?? problem.starterCode);
     setSelectedSampleIndex(0);
     setRunResult(null);
     setSubmitResult(null);
-  }, [problem]);
+  }, [problem, activeContestId]);
+
+  useEffect(() => {
+    if (!problem?.id) {
+      return;
+    }
+
+    const draftKey = getEditorDraftKey(activeContestId, problem.id);
+    localStorage.setItem(draftKey, code);
+  }, [activeContestId, problem?.id, code]);
 
   useEffect(() => {
     const requestedContestId = searchParams.get('contestId') || '';
@@ -394,11 +409,14 @@ const ContestPage: React.FC = () => {
     }
 
     const artifact = problemArtifacts[problem.id];
-    if (!artifact?.hiddenZipFile) {
-      toast.error('Upload hidden tests zip before saving this problem.');
+    const hasHiddenZip = !!artifact?.hiddenZipFile;
+    const hasHiddenCases = problem.hiddenTests.length > 0;
+    const correctSolution = artifact?.correctSolution?.trim() || '';
+    if (!hasHiddenZip && !hasHiddenCases) {
+      toast.error('Add at least one hidden testcase or upload hidden tests zip before saving.');
       return;
     }
-    if (!artifact.correctSolution.trim()) {
+    if (!correctSolution) {
       toast.error('Correct solution is required for hidden testcase validation.');
       return;
     }
@@ -417,9 +435,10 @@ const ContestPage: React.FC = () => {
           starter_code: problem.starterCode,
           function_name: problem.functionName,
           sample_tests: problem.sampleTests,
-          correct_solution: artifact.correctSolution,
+          hidden_tests: problem.hiddenTests,
+          correct_solution: correctSolution,
         },
-        artifact.hiddenZipFile
+        artifact.hiddenZipFile || null
       );
 
       const viewResponse = await contestService.getContest(activeContestId);
@@ -451,19 +470,90 @@ const ContestPage: React.FC = () => {
     });
   };
 
-  const handleRunSamples = () => {
-    const result = contestJudge.runSamples(problem, code);
-    setRunResult(result);
+  const handleRunSamples = async () => {
+    if (!activeContestId) {
+      toast.error('No active contest selected.');
+      return;
+    }
+    
+    try {
+      setSubmitting(true);
+      const response = await contestService.runSamples(activeContestId, problem.id, { code });
+      const submissionResult = response.data;
+      
+      // Convert server response to JudgeRunResult format
+      const result: JudgeRunResult = {
+        passedCount: submissionResult.passed_count,
+        totalCount: submissionResult.total_count,
+        results: submissionResult.results.map((caseResult) => ({
+          caseId: caseResult.case_id,
+          passed: caseResult.passed,
+          expected: caseResult.expected,
+          received: caseResult.received || null,
+          error: caseResult.error,
+          input: caseResult.input,
+        })),
+      };
+      
+      setRunResult(result);
+      toast.success(`Sample tests: ${submissionResult.passed_count}/${submissionResult.total_count} passed`);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to run sample tests');
+      console.error('Error running samples:', error);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSubmit = () => {
-    setSubmitting(true);
-
-    window.setTimeout(() => {
-      const result = contestJudge.submit(problem, code);
+  const handleSubmit = async () => {
+    if (!activeContestId) {
+      toast.error('No active contest selected.');
+      return;
+    }
+    
+    try {
+      setSubmitting(true);
+      const response = await contestService.submitSolution(activeContestId, problem.id, { code });
+      const submission = response.data;
+      
+      // Convert server response to JudgeRunResult format
+      const result: JudgeRunResult = {
+        passedCount: submission.result.passed_count,
+        totalCount: submission.result.total_count,
+        results: submission.result.results.map((caseResult) => ({
+          caseId: caseResult.case_id,
+          passed: caseResult.passed,
+          expected: caseResult.expected,
+          received: caseResult.received || null,
+          error: caseResult.error,
+          input: caseResult.input,
+        })),
+      };
+      
       setSubmitResult(result);
+      
+      // Show verdict message
+      const verdictMessages: Record<string, string> = {
+        accepted: 'Accepted! All tests passed!',
+        wrong_answer: 'Wrong Answer',
+        sample_passed: 'Sample tests passed',
+        sample_failed: 'Sample tests failed',
+      };
+      
+      const message = verdictMessages[submission.verdict] || submission.verdict;
+      if (submission.verdict === 'accepted') {
+        toast.success(message);
+      } else if (submission.verdict === 'sample_passed') {
+        toast.success(message);
+      } else {
+        toast.error(message);
+      }
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to submit solution');
+      console.error('Error submitting solution:', error);
+    } finally {
       setSubmitting(false);
-    }, 250);
+    }
   };
 
   const selectedRunCase = useMemo(() => {
@@ -1202,10 +1292,10 @@ const ContestPage: React.FC = () => {
                 {renderCaseEditor('hidden', 'Hidden Test Cases', problem.hiddenTests)}
 
                 <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
-                  <p className="text-xs uppercase tracking-widest text-text-muted mb-2">Hidden Tests Zip + Correct Solution</p>
+                  <p className="text-xs uppercase tracking-widest text-text-muted mb-2">Hidden Tests + Correct Solution</p>
 
                   <label className="text-xs text-text-muted flex flex-col gap-1">
-                    Hidden Tests Zip (files: test_X and out_X)
+                    Hidden Tests Zip (optional, files: test_X and out_X)
                     <input
                       type="file"
                       accept=".zip"
