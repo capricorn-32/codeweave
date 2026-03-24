@@ -62,6 +62,17 @@ const toLocalDateTime = (date: Date): string => {
 
 const fromLocalDateTime = (value: string): string => new Date(value).toISOString();
 
+type EditorLanguage = 'python' | 'cpp' | 'java';
+type EditorWordWrap = 'off' | 'on' | 'wordWrapColumn' | 'bounded';
+type EditorLineNumbers = 'on' | 'off' | 'relative' | 'interval';
+
+const editorLanguageToMonacoLanguage = (language: EditorLanguage): string => {
+  if (language === 'cpp') {
+    return 'cpp';
+  }
+  return language;
+};
+
 const mapApiProblem = (raw: any): ContestProblem => {
   const mapTest = (testCase: any): ContestTestCase => ({
     id: testCase.id || createId('test'),
@@ -136,10 +147,23 @@ const ContestPage: React.FC = () => {
   const problem = problems[selectedProblemIndex] || problems[0];
 
   const [code, setCode] = useState(problem.starterCode);
+  const [editorLanguage, setEditorLanguage] = useState<EditorLanguage>('python');
   const [selectedSampleIndex, setSelectedSampleIndex] = useState(0);
   const [runResult, setRunResult] = useState<JudgeRunResult | null>(null);
   const [submitResult, setSubmitResult] = useState<JudgeRunResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showEditorSettings, setShowEditorSettings] = useState(false);
+  const [editorSettings, setEditorSettings] = useState({
+    fontSize: 14,
+    tabSize: 4,
+    insertSpaces: true,
+    wordWrap: 'off' as EditorWordWrap,
+    lineNumbers: 'on' as EditorLineNumbers,
+    minimap: false,
+    smoothScrolling: true,
+    formatOnType: false,
+    formatOnPaste: false,
+  });
 
   const ensureArtifact = (problemId: string) => {
     setProblemArtifacts((previous) => {
@@ -912,10 +936,25 @@ const ContestPage: React.FC = () => {
 
         <section className="flex flex-col min-h-0 border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
           <div className="border-b border-line-default p-2 flex justify-between items-center gap-2.5 bg-bg-soft">
-            <span className="border border-line-strong rounded-full py-0.5 px-2 text-xs tracking-wider text-text-muted bg-bg-elevated">
-              JavaScript
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs uppercase tracking-wider text-text-muted">Language</span>
+              <select
+                className="border border-line-strong rounded-md bg-bg-elevated text-text-default px-2 py-1 text-xs"
+                value={editorLanguage}
+                onChange={(event) => setEditorLanguage(event.target.value as EditorLanguage)}
+              >
+                <option value="python">Python</option>
+                <option value="cpp">C++</option>
+                <option value="java">Java</option>
+              </select>
+            </div>
             <div className="flex gap-1.5 flex-wrap">
+              <button
+                className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 border-line-strong text-text-default bg-bg-elevated hover:bg-bg-hover"
+                onClick={() => setShowEditorSettings((previous) => !previous)}
+              >
+                Editor Settings
+              </button>
               <button
                 className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"
                 onClick={handleRunSamples}
@@ -931,10 +970,155 @@ const ContestPage: React.FC = () => {
               </button>
             </div>
           </div>
+          {showEditorSettings ? (
+            <div className="border-b border-line-default p-2.5 bg-bg-elevated grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Font Size
+                <input
+                  type="number"
+                  min={10}
+                  max={28}
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={editorSettings.fontSize}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      fontSize: Number(event.target.value) || 14,
+                    }))
+                  }
+                />
+              </label>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Tab Size
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={editorSettings.tabSize}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      tabSize: Number(event.target.value) || 4,
+                    }))
+                  }
+                />
+              </label>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Word Wrap
+                <select
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={editorSettings.wordWrap}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      wordWrap: event.target.value as EditorWordWrap,
+                    }))
+                  }
+                >
+                  <option value="off">Off</option>
+                  <option value="on">On</option>
+                  <option value="wordWrapColumn">Word Wrap Column</option>
+                  <option value="bounded">Bounded</option>
+                </select>
+              </label>
+
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Line Numbers
+                <select
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
+                  value={editorSettings.lineNumbers}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      lineNumbers: event.target.value as EditorLineNumbers,
+                    }))
+                  }
+                >
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                  <option value="relative">Relative</option>
+                  <option value="interval">Interval</option>
+                </select>
+              </label>
+
+              <label className="text-xs text-text-muted inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editorSettings.insertSpaces}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      insertSpaces: event.target.checked,
+                    }))
+                  }
+                />
+                Use Spaces (instead of tabs)
+              </label>
+
+              <label className="text-xs text-text-muted inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editorSettings.minimap}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      minimap: event.target.checked,
+                    }))
+                  }
+                />
+                Show Minimap
+              </label>
+
+              <label className="text-xs text-text-muted inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editorSettings.smoothScrolling}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      smoothScrolling: event.target.checked,
+                    }))
+                  }
+                />
+                Smooth Scrolling
+              </label>
+
+              <label className="text-xs text-text-muted inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editorSettings.formatOnType}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      formatOnType: event.target.checked,
+                    }))
+                  }
+                />
+                Format on Type
+              </label>
+
+              <label className="text-xs text-text-muted inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editorSettings.formatOnPaste}
+                  onChange={(event) =>
+                    setEditorSettings((previous) => ({
+                      ...previous,
+                      formatOnPaste: event.target.checked,
+                    }))
+                  }
+                />
+                Format on Paste
+              </label>
+            </div>
+          ) : null}
           <div className="flex-1 min-h-0 overflow-hidden">
             <Editor
               height="100%"
-              language="javascript"
+              language={editorLanguageToMonacoLanguage(editorLanguage)}
               value={code}
               onChange={(value) => {
                 const next = value || '';
@@ -946,8 +1130,15 @@ const ContestPage: React.FC = () => {
               }}
               theme="vs-dark"
               options={{
-                minimap: { enabled: false },
-                fontSize: 14,
+                minimap: { enabled: editorSettings.minimap },
+                fontSize: editorSettings.fontSize,
+                tabSize: editorSettings.tabSize,
+                insertSpaces: editorSettings.insertSpaces,
+                wordWrap: editorSettings.wordWrap,
+                lineNumbers: editorSettings.lineNumbers,
+                smoothScrolling: editorSettings.smoothScrolling,
+                formatOnType: editorSettings.formatOnType,
+                formatOnPaste: editorSettings.formatOnPaste,
                 fontFamily: "'IBM Plex Mono', monospace",
                 scrollBeyondLastLine: false,
                 automaticLayout: true,
