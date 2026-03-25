@@ -70,6 +70,7 @@ const CREATE_DRAFT_STORAGE_KEY = 'contest-create-draft:v1';
 
 type ProblemArtifactState = {
   hiddenZipFile: File | null;
+  correctSolutionFile: File | null;
   correctSolution: string;
   correctSolutionFileName: string;
 };
@@ -200,7 +201,7 @@ const ContestPage: React.FC = () => {
 
       return {
         ...previous,
-        [problemId]: { hiddenZipFile: null, correctSolution: '', correctSolutionFileName: '' },
+        [problemId]: { hiddenZipFile: null, correctSolutionFile: null, correctSolution: '', correctSolutionFileName: '' },
       };
     });
   };
@@ -230,6 +231,7 @@ const ContestPage: React.FC = () => {
         Object.entries(parsed.problemArtifacts || {}).reduce<Record<string, ProblemArtifactState>>((acc, [problemId, value]) => {
           acc[problemId] = {
             hiddenZipFile: null,
+            correctSolutionFile: null,
             correctSolution: value?.correctSolution || '',
             correctSolutionFileName: value?.correctSolutionFileName || '',
           };
@@ -529,13 +531,14 @@ const ContestPage: React.FC = () => {
     const artifact = problemArtifacts[problem.id];
     const hasHiddenZip = !!artifact?.hiddenZipFile;
     const hasHiddenCases = problem.hiddenTests.length > 0;
+    const hasCorrectSolutionFile = !!artifact?.correctSolutionFile;
     const correctSolution = artifact?.correctSolution?.trim() || '';
     if (!hasHiddenZip && !hasHiddenCases) {
       toast.error('Add at least one hidden testcase or upload hidden tests zip before saving.');
       return;
     }
-    if (!correctSolution) {
-      toast.error('Correct solution is required for hidden testcase validation.');
+    if (!hasCorrectSolutionFile || !correctSolution) {
+      toast.error('Correct solution file is required for hidden testcase validation.');
       return;
     }
 
@@ -554,7 +557,8 @@ const ContestPage: React.FC = () => {
           hidden_tests: problem.hiddenTests,
           correct_solution: correctSolution,
         },
-        artifact.hiddenZipFile || null
+        artifact.hiddenZipFile || null,
+        artifact.correctSolutionFile || null
       );
 
       const viewResponse = await contestService.getContest(activeContestId);
@@ -595,13 +599,14 @@ const ContestPage: React.FC = () => {
     try {
       setSubmitting(true);
       const response = await contestService.runSamples(activeContestId, problem.id, { code });
-      const submissionResult = response.data;
+      const submission = response.data;
+      const submissionResult = submission.result;
       
       // Convert server response to JudgeRunResult format
       const result: JudgeRunResult = {
-        passedCount: submissionResult.passed_count,
-        totalCount: submissionResult.total_count,
-        results: submissionResult.results.map((caseResult) => ({
+        passedCount: submissionResult?.passed_count ?? submission.passed_count,
+        totalCount: submissionResult?.total_count ?? submission.total_count,
+        results: (submissionResult?.results || []).map((caseResult) => ({
           caseId: caseResult.case_id,
           passed: caseResult.passed,
           expected: caseResult.expected,
@@ -1411,6 +1416,7 @@ const ContestPage: React.FC = () => {
                           ...previous,
                           [problem.id]: {
                             hiddenZipFile: file,
+                            correctSolutionFile: previous[problem.id]?.correctSolutionFile || null,
                             correctSolution: previous[problem.id]?.correctSolution || '',
                             correctSolutionFileName: previous[problem.id]?.correctSolutionFileName || '',
                           },
@@ -1420,10 +1426,10 @@ const ContestPage: React.FC = () => {
                   </label>
 
                   <label className="text-xs text-text-muted flex flex-col gap-1 mt-2">
-                    Correct Solution File (required, JavaScript source)
+                    Correct Solution File (required, supports .cpp/.py/.java/.js)
                     <input
                       type="file"
-                      accept=".js,.txt"
+                      accept=".cpp,.cc,.cxx,.py,.java,.js,.txt"
                       className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
                       onChange={async (event) => {
                         const file = event.target.files?.[0] || null;
@@ -1433,6 +1439,7 @@ const ContestPage: React.FC = () => {
                             ...previous,
                             [problem.id]: {
                               hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+                              correctSolutionFile: null,
                               correctSolution: '',
                               correctSolutionFileName: '',
                             },
@@ -1446,6 +1453,7 @@ const ContestPage: React.FC = () => {
                             ...previous,
                             [problem.id]: {
                               hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+                              correctSolutionFile: file,
                               correctSolution: content,
                               correctSolutionFileName: file.name,
                             },

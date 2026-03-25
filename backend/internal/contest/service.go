@@ -6,12 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/google/uuid"
@@ -35,6 +40,7 @@ type CreateProblemInput struct {
 	SampleTests     []TestCase
 	HiddenTests     []TestCase
 	CorrectSolution string
+	Language        string
 }
 
 type SolveProblemInput struct {
@@ -235,7 +241,9 @@ func parseNumberArray(raw string) ([]float64, error) {
 		}
 	}
 
-	parts := strings.Split(trimmed, ",")
+	parts := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
 	result := make([]float64, 0, len(parts))
 	for _, part := range parts {
 		item := strings.TrimSpace(part)
@@ -251,6 +259,87 @@ func parseNumberArray(raw string) ([]float64, error) {
 	}
 
 	return result, nil
+}
+
+func formatCodeforcesInput(values []float64) string {
+	if len(values) == 0 {
+		return "\n"
+	}
+
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		if math.Mod(value, 1) == 0 {
+			parts = append(parts, strconv.FormatInt(int64(value), 10))
+			continue
+		}
+		parts = append(parts, strconv.FormatFloat(value, 'f', -1, 64))
+	}
+
+	return strings.Join(parts, " ") + "\n"
+}
+
+func compileCppSubmission(ctx context.Context, code string) (string, string, error) {
+	log.Printf("[judge] compile start: language=cpp code_size=%d", len(code))
+
+	tempDir, err := os.MkdirTemp("", "codeweave-submit-cpp-")
+	if err != nil {
+		log.Printf("[judge] compile setup failed: %v", err)
+		return "", "", apperrors.NewInternalError("failed to prepare cpp runtime", err)
+	}
+
+	sourcePath := filepath.Join(tempDir, "solution.cpp")
+	binaryPath := filepath.Join(tempDir, "solution")
+	if writeErr := os.WriteFile(sourcePath, []byte(code), 0600); writeErr != nil {
+		_ = os.RemoveAll(tempDir)
+		log.Printf("[judge] compile write failed: %v", writeErr)
+		return "", "", apperrors.NewInternalError("failed to write cpp solution", writeErr)
+	}
+
+	compile := exec.CommandContext(ctx, "g++", "-std=c++17", "-O2", sourcePath, "-o", binaryPath)
+	compileOut, compileErr := compile.CombinedOutput()
+	if compileErr != nil {
+		_ = os.RemoveAll(tempDir)
+		message := strings.TrimSpace(string(compileOut))
+		if message == "" {
+			message = compileErr.Error()
+		}
+		log.Printf("[judge] compile failed: %s", message)
+		return "", "", apperrors.NewValidationError(message)
+	}
+
+	log.Printf("[judge] compile success: binary=%s", binaryPath)
+
+	return tempDir, binaryPath, nil
+}
+
+func runCppSubmission(ctx context.Context, binaryPath string, input []float64) ([]float64, error) {
+	stdinPayload := formatCodeforcesInput(input)
+	log.Printf("[judge] run case start: binary=%s stdin=%q", binaryPath, strings.TrimSpace(stdinPayload))
+
+	cmd := exec.CommandContext(ctx, binaryPath)
+	cmd.Stdin = strings.NewReader(stdinPayload)
+	output, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = runErr.Error()
+		}
+		log.Printf("[judge] run case failed: %s", message)
+		return nil, apperrors.NewValidationError(message)
+	}
+
+	rawOutput := strings.TrimSpace(string(output))
+	log.Printf("[judge] run case raw output: %q", rawOutput)
+
+	parsed, parseErr := parseNumberArray(rawOutput)
+	if parseErr != nil {
+		log.Printf("[judge] run case parse failed: %v", parseErr)
+		return nil, apperrors.NewValidationError("solution output format is invalid")
+	}
+
+	log.Printf("[judge] run case parsed output: %v", parsed)
+
+	return parsed, nil
 }
 
 func parseHiddenTestZip(data []byte) ([]TestCase, error) {
@@ -421,6 +510,207 @@ console.log(JSON.stringify(result));
 	return parsed, nil
 }
 
+type correctSolutionRunner interface {
+	Run(ctx context.Context, input []float64) ([]float64, error)
+	Close()
+}
+
+type functionRunner struct {
+	command      string
+	code         string
+	functionName string
+}
+
+func (r *functionRunner) Run(ctx context.Context, input []float64) ([]float64, error) {
+	inputJSON, err := json.Marshal(input)
+	if err != nil {
+		return nil, apperrors.NewInternalError("failed to encode testcase input", err)
+	}
+
+	safeFunctionName, marshalErr := json.Marshal(r.functionName)
+	if marshalErr != nil {
+		return nil, apperrors.NewInternalError("failed to encode function name", marshalErr)
+	}
+
+	var script string
+	if r.command == "node" {
+		script = fmt.Sprintf(`
+%s
+const fnName = %s;
+if (typeof globalThis[fnName] !== 'function') {
+  throw new Error('Function ' + fnName + ' is not defined');
+}
+const input = JSON.parse(process.argv[1]);
+const result = globalThis[fnName](input);
+if (!Array.isArray(result) || result.some((x) => typeof x !== 'number' || Number.isNaN(x))) {
+  throw new Error(fnName + ' must return an array of numbers');
+}
+console.log(JSON.stringify(result));
+`, r.code, string(safeFunctionName))
+	} else {
+		script = fmt.Sprintf(`
+%s
+import json
+import sys
+
+fn_name = json.loads(%s)
+if fn_name not in globals() or not callable(globals()[fn_name]):
+    raise Exception(f"Function {fn_name} is not defined")
+
+input_data = json.loads(sys.argv[1])
+result = globals()[fn_name](input_data)
+if not isinstance(result, list) or any((not isinstance(x, (int, float))) for x in result):
+    raise Exception(f"{fn_name} must return an array of numbers")
+print(json.dumps(result))
+`, r.code, string(safeFunctionName))
+	}
+
+	args := []string{"-c", script, string(inputJSON)}
+	if r.command == "node" {
+		args = []string{"-e", script, string(inputJSON)}
+	}
+
+	cmd := exec.CommandContext(ctx, r.command, args...)
+	output, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = runErr.Error()
+		}
+		return nil, apperrors.NewValidationError(message)
+	}
+
+	parsed := make([]float64, 0)
+	if unmarshalErr := json.Unmarshal(bytes.TrimSpace(output), &parsed); unmarshalErr != nil {
+		return nil, apperrors.NewValidationError("solution output format is invalid")
+	}
+
+	return parsed, nil
+}
+
+func (r *functionRunner) Close() {}
+
+type compiledRunner struct {
+	tempDir string
+	runCmd  []string
+}
+
+func (r *compiledRunner) Run(ctx context.Context, input []float64) ([]float64, error) {
+	inputJSON, err := json.Marshal(input)
+	if err != nil {
+		return nil, apperrors.NewInternalError("failed to encode testcase input", err)
+	}
+
+	if len(r.runCmd) == 0 {
+		return nil, apperrors.NewInternalError("runtime command is not configured", nil)
+	}
+
+	cmd := exec.CommandContext(ctx, r.runCmd[0], r.runCmd[1:]...)
+	cmd.Stdin = bytes.NewReader(inputJSON)
+	cmd.Dir = r.tempDir
+	output, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = runErr.Error()
+		}
+		return nil, apperrors.NewValidationError(message)
+	}
+
+	trimmed := strings.TrimSpace(string(output))
+	parsed := make([]float64, 0)
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+		return parsed, nil
+	}
+
+	fallback, parseErr := parseNumberArray(trimmed)
+	if parseErr != nil {
+		return nil, apperrors.NewValidationError("solution output format is invalid")
+	}
+
+	return fallback, nil
+}
+
+func (r *compiledRunner) Close() {
+	if r.tempDir != "" {
+		_ = os.RemoveAll(r.tempDir)
+	}
+}
+
+var javaClassPattern = regexp.MustCompile(`(?m)public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
+func buildCorrectSolutionRunner(ctx context.Context, code, language, functionName string) (correctSolutionRunner, error) {
+	lang := strings.ToLower(strings.TrimSpace(language))
+	if lang == "" {
+		lang = ".js"
+	}
+
+	switch lang {
+	case ".js", "js", "javascript":
+		return &functionRunner{command: "node", code: code, functionName: functionName}, nil
+	case ".py", "py", "python":
+		return &functionRunner{command: "python3", code: code, functionName: functionName}, nil
+	case ".cpp", ".cc", ".cxx", "cpp", "c++":
+		tempDir, err := os.MkdirTemp("", "codeweave-cpp-")
+		if err != nil {
+			return nil, apperrors.NewInternalError("failed to prepare cpp runtime", err)
+		}
+
+		sourcePath := filepath.Join(tempDir, "solution.cpp")
+		binaryPath := filepath.Join(tempDir, "solution")
+		if writeErr := os.WriteFile(sourcePath, []byte(code), 0600); writeErr != nil {
+			_ = os.RemoveAll(tempDir)
+			return nil, apperrors.NewInternalError("failed to write cpp solution", writeErr)
+		}
+
+		compile := exec.CommandContext(ctx, "g++", "-std=c++17", "-O2", sourcePath, "-o", binaryPath)
+		compileOut, compileErr := compile.CombinedOutput()
+		if compileErr != nil {
+			_ = os.RemoveAll(tempDir)
+			message := strings.TrimSpace(string(compileOut))
+			if message == "" {
+				message = compileErr.Error()
+			}
+			return nil, apperrors.NewValidationError(message)
+		}
+
+		return &compiledRunner{tempDir: tempDir, runCmd: []string{binaryPath}}, nil
+	case ".java", "java":
+		tempDir, err := os.MkdirTemp("", "codeweave-java-")
+		if err != nil {
+			return nil, apperrors.NewInternalError("failed to prepare java runtime", err)
+		}
+
+		className := "Main"
+		match := javaClassPattern.FindStringSubmatch(code)
+		if len(match) > 1 {
+			className = match[1]
+		}
+
+		sourcePath := filepath.Join(tempDir, className+".java")
+		if writeErr := os.WriteFile(sourcePath, []byte(code), 0600); writeErr != nil {
+			_ = os.RemoveAll(tempDir)
+			return nil, apperrors.NewInternalError("failed to write java solution", writeErr)
+		}
+
+		compile := exec.CommandContext(ctx, "javac", sourcePath)
+		compile.Dir = tempDir
+		compileOut, compileErr := compile.CombinedOutput()
+		if compileErr != nil {
+			_ = os.RemoveAll(tempDir)
+			message := strings.TrimSpace(string(compileOut))
+			if message == "" {
+				message = compileErr.Error()
+			}
+			return nil, apperrors.NewValidationError(message)
+		}
+
+		return &compiledRunner{tempDir: tempDir, runCmd: []string{"java", "-cp", tempDir, className}}, nil
+	default:
+		return nil, apperrors.NewValidationError("unsupported correct solution language")
+	}
+}
+
 func isSameArray(left, right []float64) bool {
 	if len(left) != len(right) {
 		return false
@@ -469,8 +759,18 @@ func (s *service) ListSubmissions(ctx context.Context, userID, contestID, proble
 func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput, sampleOnly bool) (*Submission, error) {
 	code := strings.TrimSpace(input.Code)
 	if code == "" {
+		log.Printf("[judge] reject empty code: user=%s contest=%s problem=%s sample_only=%t", userID, contestID, problemID, sampleOnly)
 		return nil, apperrors.NewValidationError("code is required")
 	}
+
+	log.Printf(
+		"[judge] evaluate start: user=%s contest=%s problem=%s sample_only=%t code_size=%d",
+		userID,
+		contestID,
+		problemID,
+		sampleOnly,
+		len(code),
+	)
 
 	contest, err := s.repo.GetByID(ctx, contestID)
 	if err != nil {
@@ -479,39 +779,68 @@ func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contes
 
 	isOwner := contest.OwnerID == userID
 	if !isOwner && contest.StartsAt.After(time.Now()) {
+		log.Printf("[judge] blocked: contest not started user=%s contest=%s", userID, contestID)
 		return nil, apperrors.NewValidationError("contest has not started yet")
 	}
 	if !sampleOnly && !isOwner && contestIsEnded(contest.EndsAt) {
+		log.Printf("[judge] blocked: contest ended user=%s contest=%s", userID, contestID)
 		return nil, apperrors.NewValidationError("contest has ended")
 	}
 
-	problem, err := s.repo.GetProblemByID(ctx, contestID, problemID)
-	if err != nil {
+	if _, err := s.repo.GetProblemByID(ctx, contestID, problemID); err != nil {
+		log.Printf("[judge] problem lookup failed: contest=%s problem=%s err=%v", contestID, problemID, err)
 		return nil, err
 	}
 
 	sampleTests, sampleErr := s.repo.ListTestCases(ctx, problemID, "sample")
 	if sampleErr != nil {
+		log.Printf("[judge] sample testcase fetch failed: problem=%s err=%v", problemID, sampleErr)
 		return nil, sampleErr
 	}
+	log.Printf("[judge] sample tests loaded: count=%d", len(sampleTests))
 
 	tests := sampleTests
 	if !sampleOnly {
 		hiddenTests, hiddenErr := s.repo.ListTestCases(ctx, problemID, "hidden")
 		if hiddenErr != nil {
+			log.Printf("[judge] hidden testcase fetch failed: problem=%s err=%v", problemID, hiddenErr)
 			return nil, hiddenErr
 		}
 		tests = append(tests, hiddenTests...)
+		log.Printf("[judge] hidden tests loaded: count=%d", len(hiddenTests))
 	}
+	log.Printf("[judge] total tests to run: %d", len(tests))
 
 	execCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
+	tempDir, binaryPath, compileErr := compileCppSubmission(execCtx, code)
+	if compileErr != nil {
+		log.Printf("[judge] compile step failed: %v", compileErr)
+		return nil, compileErr
+	}
+	defer os.RemoveAll(tempDir)
+
 	caseResults := make([]SubmissionCaseResult, 0, len(tests))
 	passedCount := 0
-	for _, testCase := range tests {
-		received, runErr := runJavascriptSolution(execCtx, code, problem.FunctionName, testCase.Input)
+	for index, testCase := range tests {
+		log.Printf(
+			"[judge] running testcase: index=%d case_id=%s case_type=%s input=%v expected=%v",
+			index,
+			testCase.ID,
+			testCase.CaseType,
+			testCase.Input,
+			testCase.Expected,
+		)
+
+		received, runErr := runCppSubmission(execCtx, binaryPath, testCase.Input)
 		if runErr != nil {
+			log.Printf(
+				"[judge] testcase failed (runtime): index=%d case_id=%s err=%s",
+				index,
+				testCase.ID,
+				apperrors.GetAppError(runErr).Message,
+			)
 			caseResults = append(caseResults, SubmissionCaseResult{
 				CaseID:   testCase.ID,
 				CaseType: testCase.CaseType,
@@ -524,6 +853,14 @@ func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contes
 		}
 
 		passed := isSameArray(received, testCase.Expected)
+		log.Printf(
+			"[judge] testcase result: index=%d case_id=%s passed=%t received=%v expected=%v",
+			index,
+			testCase.ID,
+			passed,
+			received,
+			testCase.Expected,
+		)
 		if passed {
 			passedCount++
 		}
@@ -549,6 +886,17 @@ func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contes
 		verdict = "accepted"
 	}
 
+	log.Printf(
+		"[judge] evaluate done: user=%s contest=%s problem=%s sample_only=%t passed=%d total=%d verdict=%s",
+		userID,
+		contestID,
+		problemID,
+		sampleOnly,
+		passedCount,
+		totalCount,
+		verdict,
+	)
+
 	submission := &Submission{
 		ID:          uuid.New().String(),
 		ContestID:   contestID,
@@ -568,8 +916,11 @@ func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contes
 	}
 
 	if err := s.repo.CreateSubmission(ctx, submission); err != nil {
+		log.Printf("[judge] save submission failed: user=%s contest=%s problem=%s err=%v", userID, contestID, problemID, err)
 		return nil, err
 	}
+
+	log.Printf("[judge] submission saved: submission_id=%s", submission.ID)
 
 	return submission, nil
 }
@@ -620,19 +971,25 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 		hiddenTests = normalizedHiddenTests
 	}
 
-	// verificationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	// defer cancel()
+	verificationCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
 
-	// for _, testCase := range hiddenTests {
-	// 	received, runErr := runJavascriptSolution(verificationCtx, input.CorrectSolution, functionName, testCase.Input)
-	// 	if runErr != nil {
-	// 		return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
-	// 	}
+	runner, runnerErr := buildCorrectSolutionRunner(verificationCtx, input.CorrectSolution, input.Language, functionName)
+	if runnerErr != nil {
+		return nil, runnerErr
+	}
+	defer runner.Close()
 
-	// 	if !isSameArray(received, testCase.Expected) {
-	// 		return nil, apperrors.NewValidationError("correct solution does not pass all hidden testcases")
-	// 	}
-	// }
+	for _, testCase := range hiddenTests {
+		received, runErr := runner.Run(verificationCtx, testCase.Input)
+		if runErr != nil {
+			return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
+		}
+
+		if !isSameArray(received, testCase.Expected) {
+			return nil, apperrors.NewValidationError("correct solution does not pass all hidden testcases")
+		}
+	}
 
 	problem := &Problem{
 		ID:              uuid.New().String(),

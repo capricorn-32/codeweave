@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { API_URL } from '../../../config';
 import { useAuthStore } from '../../auth/store/authStore';
-import { ContestProblem, ContestSummary, ContestViewResponse, ContestTestCase, Submission, SubmissionResult } from '../types';
+import { ContestProblem, ContestSummary, ContestViewResponse, ContestTestCase, Submission } from '../types';
 
 const client = axios.create({
   baseURL: API_URL,
@@ -77,11 +77,19 @@ export const contestService = {
 
   deleteContest: (id: string) => client.delete<{ message: string }>(`/contests/${id}`),
 
-  createProblem: (contestId: string, payload: CreateProblemPayload, hiddenTestsZip?: File | null) => {
+  createProblem: (
+    contestId: string,
+    payload: CreateProblemPayload,
+    hiddenTestsZip?: File | null,
+    correctSolutionFile?: File | null
+  ) => {
     const formData = new FormData();
     formData.append('problem_json', JSON.stringify(payload));
     if (hiddenTestsZip) {
       formData.append('hidden_tests_zip', hiddenTestsZip);
+    }
+    if (correctSolutionFile) {
+      formData.append('correct_solution_file', correctSolutionFile);
     }
 
     return client.post<ContestProblem>(`/contests/${contestId}/problems`, formData, {
@@ -105,7 +113,7 @@ export const contestService = {
     })),
 
   runSamples: (contestId: string, problemId: string, payload: SolveProblemPayload) =>
-    client.post<SubmissionResult>(`/contests/${contestId}/problems/${problemId}/run-sample`, payload),
+    client.post<Submission>(`/contests/${contestId}/problems/${problemId}/run-sample`, payload),
 
   submitSolution: (contestId: string, problemId: string, payload: SolveProblemPayload) =>
     client.post<Submission>(`/contests/${contestId}/problems/${problemId}/submit`, payload),

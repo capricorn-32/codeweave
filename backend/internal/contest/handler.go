@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ type ProblemCreatePayload struct {
 	SampleTests     []TestCase       `json:"sample_tests"`
 	HiddenTests     []TestCase       `json:"hidden_tests"`
 	CorrectSolution string           `json:"correct_solution"`
+	Language        string           `json:"language"`
 }
 
 type SolveProblemRequest struct {
@@ -215,6 +217,29 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		return
 	}
 
+	correctSolution := strings.TrimSpace(payload.CorrectSolution)
+	language := strings.TrimSpace(payload.Language)
+
+	solutionFile, solutionHeader, err := c.Request.FormFile("correct_solution_file")
+	if err == nil {
+		defer solutionFile.Close()
+
+		solutionData, readErr := io.ReadAll(solutionFile)
+		if readErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read correct solution file"})
+			return
+		}
+
+		correctSolution = string(solutionData)
+		ext := strings.ToLower(strings.TrimSpace(filepath.Ext(solutionHeader.Filename)))
+		if ext != "" {
+			language = ext
+		}
+	} else if !errors.Is(err, http.ErrMissingFile) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid correct_solution_file upload"})
+		return
+	}
+
 	problem, createErr := h.service.CreateProblem(c.Request.Context(), userID, contestID, CreateProblemInput{
 		Title:           payload.Title,
 		Difficulty:      payload.Difficulty,
@@ -225,7 +250,8 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		FunctionName:    payload.FunctionName,
 		SampleTests:     payload.SampleTests,
 		HiddenTests:     payload.HiddenTests,
-		CorrectSolution: payload.CorrectSolution,
+		CorrectSolution: correctSolution,
+		Language:        language,
 	}, zipData)
 	if createErr != nil {
 		appErr := apperrors.GetAppError(createErr)
