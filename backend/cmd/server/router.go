@@ -59,7 +59,12 @@ func buildRouter(
 		api.GET("/contests/ongoing", contestHandler.ListOngoing)
 		api.GET("/contests/mine", contestHandler.ListMine)
 		api.GET("/contests/:id", contestHandler.GetContest)
+		api.GET("/contests/:id/problems", contestHandler.ListProblems)
+		api.GET("/contests/:id/problems/:problem_id", contestHandler.GetProblem)
 		api.POST("/contests/:id/problems", contestHandler.CreateProblem)
+		api.POST("/contests/:id/problems/:problem_id/run-sample", contestHandler.RunSample)
+		api.POST("/contests/:id/problems/:problem_id/submit", contestHandler.SubmitProblem)
+		api.GET("/contests/:id/problems/:problem_id/submissions", contestHandler.ListMySubmissions)
 
 		api.POST("/sessions", sessionHandler.CreateSession)
 		api.GET("/sessions", sessionHandler.ListSessions)

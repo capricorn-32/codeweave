@@ -19,3 +19,7 @@ venv/
 .classpath
 .project
 .settings/
+
+# Generated backend binaries/artifacts
+backend/codeweave-server
+backend/tmp/

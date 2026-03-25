@@ -21,7 +21,10 @@ type Repository interface {
 	CreateProblem(ctx context.Context, problem *Problem) error
 	CreateTestCases(ctx context.Context, testCases []TestCase) error
 	ListProblems(ctx context.Context, contestID string) ([]*Problem, error)
+	GetProblemByID(ctx context.Context, contestID, problemID string) (*Problem, error)
 	ListTestCases(ctx context.Context, problemID string, caseType string) ([]TestCase, error)
+	CreateSubmission(ctx context.Context, submission *Submission) error
+	ListSubmissions(ctx context.Context, userID, contestID, problemID string, limit int) ([]*Submission, error)
 }
 
 type DBRepository struct {
@@ -309,6 +312,48 @@ func (r *DBRepository) ListProblems(ctx context.Context, contestID string) ([]*P
 	return problems, nil
 }
 
+func (r *DBRepository) GetProblemByID(ctx context.Context, contestID, problemID string) (*Problem, error) {
+	query := `
+		SELECT id, contest_id, title, difficulty, statement, constraints_json, examples_json,
+			input_format, output_format, starter_code, function_name, created_at, updated_at
+		FROM contest_problems
+		WHERE id = $1 AND contest_id = $2
+	`
+
+	problem := &Problem{}
+	var constraintsRaw string
+	var examplesRaw string
+	if err := r.db.QueryRowContext(ctx, query, problemID, contestID).Scan(
+		&problem.ID,
+		&problem.ContestID,
+		&problem.Title,
+		&problem.Difficulty,
+		&problem.Statement,
+		&constraintsRaw,
+		&examplesRaw,
+		&problem.InputFormat,
+		&problem.OutputFormat,
+		&problem.StarterCode,
+		&problem.FunctionName,
+		&problem.CreatedAt,
+		&problem.UpdatedAt,
+	); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, apperrors.NewNotFoundError("problem")
+		}
+		return nil, apperrors.NewInternalError("failed to get problem", err)
+	}
+
+	if unmarshalErr := json.Unmarshal([]byte(constraintsRaw), &problem.Constraints); unmarshalErr != nil {
+		return nil, apperrors.NewInternalError("invalid constraints json", unmarshalErr)
+	}
+	if unmarshalErr := json.Unmarshal([]byte(examplesRaw), &problem.Examples); unmarshalErr != nil {
+		return nil, apperrors.NewInternalError("invalid examples json", unmarshalErr)
+	}
+
+	return problem, nil
+}
+
 func (r *DBRepository) ListTestCases(ctx context.Context, problemID string, caseType string) ([]TestCase, error) {
 	query := `
 		SELECT id, problem_id, case_type, order_index, input_json, expected_json, explanation, created_at
@@ -360,4 +405,86 @@ func (r *DBRepository) ListTestCases(ctx context.Context, problemID string, case
 	})
 
 	return results, nil
+}
+
+func (r *DBRepository) CreateSubmission(ctx context.Context, submission *Submission) error {
+	resultJSON, err := json.Marshal(submission.Result)
+	if err != nil {
+		return apperrors.NewValidationError("invalid submission result")
+	}
+
+	query := `
+		INSERT INTO contest_submissions (
+			id, contest_id, problem_id, user_id, code, verdict, passed_count, total_count, is_sample_run, result_json
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`
+
+	_, execErr := r.db.ExecContext(
+		ctx,
+		query,
+		submission.ID,
+		submission.ContestID,
+		submission.ProblemID,
+		submission.UserID,
+		submission.Code,
+		submission.Verdict,
+		submission.PassedCount,
+		submission.TotalCount,
+		submission.IsSampleRun,
+		string(resultJSON),
+	)
+	if execErr != nil {
+		return apperrors.NewInternalError("failed to create submission", execErr)
+	}
+
+	return nil
+}
+
+func (r *DBRepository) ListSubmissions(ctx context.Context, userID, contestID, problemID string, limit int) ([]*Submission, error) {
+	query := `
+		SELECT id, contest_id, problem_id, user_id, verdict, passed_count, total_count, is_sample_run, result_json, created_at
+		FROM contest_submissions
+		WHERE user_id = $1 AND contest_id = $2 AND problem_id = $3
+		ORDER BY created_at DESC
+		LIMIT $4
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, userID, contestID, problemID, limit)
+	if err != nil {
+		return nil, apperrors.NewInternalError("failed to list submissions", err)
+	}
+	defer rows.Close()
+
+	submissions := make([]*Submission, 0)
+	for rows.Next() {
+		submission := &Submission{}
+		var resultRaw string
+		if scanErr := rows.Scan(
+			&submission.ID,
+			&submission.ContestID,
+			&submission.ProblemID,
+			&submission.UserID,
+			&submission.Verdict,
+			&submission.PassedCount,
+			&submission.TotalCount,
+			&submission.IsSampleRun,
+			&resultRaw,
+			&submission.CreatedAt,
+		); scanErr != nil {
+			return nil, apperrors.NewInternalError("failed to scan submission", scanErr)
+		}
+
+		if unmarshalErr := json.Unmarshal([]byte(resultRaw), &submission.Result); unmarshalErr != nil {
+			return nil, apperrors.NewInternalError("invalid submission result json", unmarshalErr)
+		}
+
+		submissions = append(submissions, submission)
+	}
+
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
+	}
+
+	return submissions, nil
 }

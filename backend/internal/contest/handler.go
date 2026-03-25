@@ -2,8 +2,10 @@ package contest
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +39,12 @@ type ProblemCreatePayload struct {
 	StarterCode     string           `json:"starter_code"`
 	FunctionName    string           `json:"function_name"`
 	SampleTests     []TestCase       `json:"sample_tests"`
+	HiddenTests     []TestCase       `json:"hidden_tests"`
 	CorrectSolution string           `json:"correct_solution"`
+}
+
+type SolveProblemRequest struct {
+	Code string `json:"code" binding:"required"`
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -195,16 +202,18 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		return
 	}
 
+	var zipData []byte
 	zipFile, _, err := c.Request.FormFile("hidden_tests_zip")
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "hidden_tests_zip is required"})
-		return
-	}
-	defer zipFile.Close()
+	if err == nil {
+		defer zipFile.Close()
 
-	zipData, readErr := io.ReadAll(zipFile)
-	if readErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read hidden zip"})
+		zipData, err = io.ReadAll(zipFile)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read hidden zip"})
+			return
+		}
+	} else if !errors.Is(err, http.ErrMissingFile) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid hidden_tests_zip upload"})
 		return
 	}
 
@@ -219,6 +228,7 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		StarterCode:     payload.StarterCode,
 		FunctionName:    payload.FunctionName,
 		SampleTests:     payload.SampleTests,
+		HiddenTests:     payload.HiddenTests,
 		CorrectSolution: payload.CorrectSolution,
 	}, zipData)
 	if createErr != nil {
@@ -228,4 +238,120 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, problem)
+}
+
+func (h *Handler) ListProblems(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	if contestID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id is required"})
+		return
+	}
+
+	problems, err := h.service.ListProblems(c.Request.Context(), contestID, userID)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, problems)
+}
+
+func (h *Handler) GetProblem(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	problemID := strings.TrimSpace(c.Param("problem_id"))
+	if contestID == "" || problemID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id and problem id are required"})
+		return
+	}
+
+	problem, err := h.service.GetProblem(c.Request.Context(), contestID, problemID, userID)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, problem)
+}
+
+func (h *Handler) RunSample(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	problemID := strings.TrimSpace(c.Param("problem_id"))
+	if contestID == "" || problemID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id and problem id are required"})
+		return
+	}
+
+	var req SolveProblemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	submission, err := h.service.RunSamples(c.Request.Context(), userID, contestID, problemID, SolveProblemInput{Code: req.Code})
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, submission)
+}
+
+func (h *Handler) SubmitProblem(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	problemID := strings.TrimSpace(c.Param("problem_id"))
+	if contestID == "" || problemID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id and problem id are required"})
+		return
+	}
+
+	var req SolveProblemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	submission, err := h.service.SubmitSolution(c.Request.Context(), userID, contestID, problemID, SolveProblemInput{Code: req.Code})
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, submission)
+}
+
+func (h *Handler) ListMySubmissions(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	problemID := strings.TrimSpace(c.Param("problem_id"))
+	if contestID == "" || problemID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id and problem id are required"})
+		return
+	}
+
+	limit := 20
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be an integer"})
+			return
+		}
+		limit = parsed
+	}
+
+	submissions, err := h.service.ListSubmissions(c.Request.Context(), userID, contestID, problemID, limit)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, submissions)
 }

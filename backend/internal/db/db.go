@@ -114,6 +114,19 @@ func (db *Database) InitializeSchema(ctx context.Context) error {
 			explanation TEXT,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS contest_submissions (
+			id VARCHAR(36) PRIMARY KEY,
+			contest_id VARCHAR(36) NOT NULL REFERENCES contests(id) ON DELETE CASCADE,
+			problem_id VARCHAR(36) NOT NULL REFERENCES contest_problems(id) ON DELETE CASCADE,
+			user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			code TEXT NOT NULL,
+			verdict VARCHAR(32) NOT NULL,
+			passed_count INT NOT NULL,
+			total_count INT NOT NULL,
+			is_sample_run BOOLEAN NOT NULL DEFAULT FALSE,
+			result_json TEXT NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_files_session ON files(session_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id)`,
@@ -122,6 +135,7 @@ func (db *Database) InitializeSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_contests_time ON contests(starts_at, ends_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_contest_problems_contest ON contest_problems(contest_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_contest_test_cases_problem ON contest_test_cases(problem_id, case_type, order_index)`,
+		`CREATE INDEX IF NOT EXISTS idx_contest_submissions_user_problem ON contest_submissions(user_id, contest_id, problem_id, created_at DESC)`,
 	}
 
 	for _, stmt := range schemaStatements {

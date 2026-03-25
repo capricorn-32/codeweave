@@ -35,7 +35,12 @@ type CreateProblemInput struct {
 	StarterCode     string
 	FunctionName    string
 	SampleTests     []TestCase
+	HiddenTests     []TestCase
 	CorrectSolution string
+}
+
+type SolveProblemInput struct {
+	Code string
 }
 
 type Service interface {
@@ -45,7 +50,12 @@ type Service interface {
 	ListOngoing(ctx context.Context) ([]*Contest, error)
 	ListByOwner(ctx context.Context, ownerID string) ([]*Contest, error)
 	GetContestView(ctx context.Context, contestID, viewerID string) (*ContestView, error)
+	ListProblems(ctx context.Context, contestID, viewerID string) ([]*Problem, error)
+	GetProblem(ctx context.Context, contestID, problemID, viewerID string) (*Problem, error)
 	CreateProblem(ctx context.Context, ownerID, contestID string, input CreateProblemInput, hiddenZip []byte) (*Problem, error)
+	RunSamples(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput) (*Submission, error)
+	SubmitSolution(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput) (*Submission, error)
+	ListSubmissions(ctx context.Context, userID, contestID, problemID string, limit int) ([]*Submission, error)
 }
 
 type service struct {
@@ -151,6 +161,44 @@ func (s *service) GetContestView(ctx context.Context, contestID, viewerID string
 	contest.Problems = problems
 
 	return &ContestView{Contest: contest, IsOwner: isOwner}, nil
+}
+
+func (s *service) ListProblems(ctx context.Context, contestID, viewerID string) ([]*Problem, error) {
+	view, err := s.GetContestView(ctx, contestID, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	return view.Contest.Problems, nil
+}
+
+func (s *service) GetProblem(ctx context.Context, contestID, problemID, viewerID string) (*Problem, error) {
+	contest, err := s.repo.GetByID(ctx, contestID)
+	if err != nil {
+		return nil, err
+	}
+
+	problem, err := s.repo.GetProblemByID(ctx, contestID, problemID)
+	if err != nil {
+		return nil, err
+	}
+
+	sampleTests, sampleErr := s.repo.ListTestCases(ctx, problem.ID, "sample")
+	if sampleErr != nil {
+		return nil, sampleErr
+	}
+	problem.SampleTests = sampleTests
+
+	if contest.OwnerID == viewerID {
+		hiddenTests, hiddenErr := s.repo.ListTestCases(ctx, problem.ID, "hidden")
+		if hiddenErr != nil {
+			return nil, hiddenErr
+		}
+		problem.HiddenTests = hiddenTests
+	} else {
+		problem.HiddenTests = nil
+	}
+
+	return problem, nil
 }
 
 func parseZipTestKey(name string, prefix string) (string, bool) {
@@ -308,29 +356,63 @@ func parseHiddenTestZip(data []byte) ([]TestCase, error) {
 	return hiddenTests, nil
 }
 
-func runJavascriptSolution(ctx context.Context, code string, input []float64) ([]float64, error) {
+func normalizeHiddenTestCases(tests []TestCase) ([]TestCase, error) {
+	if len(tests) == 0 {
+		return nil, apperrors.NewValidationError("at least one hidden testcase is required")
+	}
+
+	normalized := make([]TestCase, 0, len(tests))
+	for index, test := range tests {
+		if len(test.Input) == 0 && len(test.Expected) == 0 {
+			return nil, apperrors.NewValidationError("hidden testcase input and expected output are required")
+		}
+
+		normalized = append(normalized, TestCase{
+			ID:          uuid.New().String(),
+			CaseType:    "hidden",
+			Order:       index,
+			Input:       test.Input,
+			Expected:    test.Expected,
+			Explanation: strings.TrimSpace(test.Explanation),
+		})
+	}
+
+	return normalized, nil
+}
+
+func runJavascriptSolution(ctx context.Context, code, functionName string, input []float64) ([]float64, error) {
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
 		return nil, apperrors.NewInternalError("failed to encode testcase input", err)
 	}
 
+	safeFunctionName, marshalErr := json.Marshal(functionName)
+	if marshalErr != nil {
+		return nil, apperrors.NewInternalError("failed to encode function name", marshalErr)
+	}
+
 	script := fmt.Sprintf(`
 %s
-if (typeof solve !== 'function') {
-  throw new Error('Function solve is not defined');
+const fnName = %s;
+if (typeof globalThis[fnName] !== 'function') {
+  throw new Error('Function ' + fnName + ' is not defined');
 }
 const input = JSON.parse(process.argv[1]);
-const result = solve(input);
+const result = globalThis[fnName](input);
 if (!Array.isArray(result) || result.some((x) => typeof x !== 'number' || Number.isNaN(x))) {
-  throw new Error('solve must return an array of numbers');
+  throw new Error(fnName + ' must return an array of numbers');
 }
 console.log(JSON.stringify(result));
-`, code)
+`, code, string(safeFunctionName))
 
 	cmd := exec.CommandContext(ctx, "node", "-e", script, string(inputJSON))
 	output, runErr := cmd.CombinedOutput()
 	if runErr != nil {
-		return nil, apperrors.NewValidationError(strings.TrimSpace(string(output)))
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = runErr.Error()
+		}
+		return nil, apperrors.NewValidationError(message)
 	}
 
 	parsed := make([]float64, 0)
@@ -353,6 +435,145 @@ func isSameArray(left, right []float64) bool {
 	}
 
 	return true
+}
+
+func (s *service) RunSamples(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput) (*Submission, error) {
+	return s.evaluateAndStoreSubmission(ctx, userID, contestID, problemID, input, true)
+}
+
+func (s *service) SubmitSolution(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput) (*Submission, error) {
+	return s.evaluateAndStoreSubmission(ctx, userID, contestID, problemID, input, false)
+}
+
+func (s *service) ListSubmissions(ctx context.Context, userID, contestID, problemID string, limit int) ([]*Submission, error) {
+	contest, err := s.repo.GetByID(ctx, contestID)
+	if err != nil {
+		return nil, err
+	}
+	if contest.OwnerID != userID && contest.StartsAt.After(time.Now()) {
+		return nil, apperrors.NewValidationError("contest has not started yet")
+	}
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	if _, err := s.repo.GetProblemByID(ctx, contestID, problemID); err != nil {
+		return nil, err
+	}
+
+	return s.repo.ListSubmissions(ctx, userID, contestID, problemID, limit)
+}
+
+func (s *service) evaluateAndStoreSubmission(ctx context.Context, userID, contestID, problemID string, input SolveProblemInput, sampleOnly bool) (*Submission, error) {
+	code := strings.TrimSpace(input.Code)
+	if code == "" {
+		return nil, apperrors.NewValidationError("code is required")
+	}
+
+	contest, err := s.repo.GetByID(ctx, contestID)
+	if err != nil {
+		return nil, err
+	}
+
+	isOwner := contest.OwnerID == userID
+	if !isOwner && contest.StartsAt.After(time.Now()) {
+		return nil, apperrors.NewValidationError("contest has not started yet")
+	}
+	if !sampleOnly && !isOwner && contestIsEnded(contest.EndsAt) {
+		return nil, apperrors.NewValidationError("contest has ended")
+	}
+
+	problem, err := s.repo.GetProblemByID(ctx, contestID, problemID)
+	if err != nil {
+		return nil, err
+	}
+
+	sampleTests, sampleErr := s.repo.ListTestCases(ctx, problemID, "sample")
+	if sampleErr != nil {
+		return nil, sampleErr
+	}
+
+	tests := sampleTests
+	if !sampleOnly {
+		hiddenTests, hiddenErr := s.repo.ListTestCases(ctx, problemID, "hidden")
+		if hiddenErr != nil {
+			return nil, hiddenErr
+		}
+		tests = append(tests, hiddenTests...)
+	}
+
+	execCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	caseResults := make([]SubmissionCaseResult, 0, len(tests))
+	passedCount := 0
+	for _, testCase := range tests {
+		received, runErr := runJavascriptSolution(execCtx, code, problem.FunctionName, testCase.Input)
+		if runErr != nil {
+			caseResults = append(caseResults, SubmissionCaseResult{
+				CaseID:   testCase.ID,
+				CaseType: testCase.CaseType,
+				Passed:   false,
+				Input:    testCase.Input,
+				Expected: testCase.Expected,
+				Error:    apperrors.GetAppError(runErr).Message,
+			})
+			continue
+		}
+
+		passed := isSameArray(received, testCase.Expected)
+		if passed {
+			passedCount++
+		}
+		caseResults = append(caseResults, SubmissionCaseResult{
+			CaseID:   testCase.ID,
+			CaseType: testCase.CaseType,
+			Passed:   passed,
+			Input:    testCase.Input,
+			Expected: testCase.Expected,
+			Received: received,
+		})
+	}
+
+	totalCount := len(tests)
+	verdict := "wrong_answer"
+	if sampleOnly {
+		if passedCount == totalCount {
+			verdict = "sample_passed"
+		} else {
+			verdict = "sample_failed"
+		}
+	} else if passedCount == totalCount {
+		verdict = "accepted"
+	}
+
+	submission := &Submission{
+		ID:          uuid.New().String(),
+		ContestID:   contestID,
+		ProblemID:   problemID,
+		UserID:      userID,
+		Code:        code,
+		Verdict:     verdict,
+		PassedCount: passedCount,
+		TotalCount:  totalCount,
+		IsSampleRun: sampleOnly,
+		Result: SubmissionResult{
+			PassedCount: passedCount,
+			TotalCount:  totalCount,
+			Results:     caseResults,
+		},
+		CreatedAt: time.Now(),
+	}
+
+	if err := s.repo.CreateSubmission(ctx, submission); err != nil {
+		return nil, err
+	}
+
+	return submission, nil
 }
 
 func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, input CreateProblemInput, hiddenZip []byte) (*Problem, error) {
@@ -381,16 +602,31 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 		return nil, apperrors.NewValidationError("at least one sample testcase is required")
 	}
 
-	hiddenTests, parseErr := parseHiddenTestZip(hiddenZip)
-	if parseErr != nil {
-		return nil, parseErr
+	functionName := strings.TrimSpace(input.FunctionName)
+	if functionName == "" {
+		functionName = "solve"
+	}
+
+	var hiddenTests []TestCase
+	if len(hiddenZip) > 0 {
+		parsedHiddenTests, parseErr := parseHiddenTestZip(hiddenZip)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		hiddenTests = parsedHiddenTests
+	} else {
+		normalizedHiddenTests, normalizeErr := normalizeHiddenTestCases(input.HiddenTests)
+		if normalizeErr != nil {
+			return nil, normalizeErr
+		}
+		hiddenTests = normalizedHiddenTests
 	}
 
 	verificationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	for _, testCase := range hiddenTests {
-		received, runErr := runJavascriptSolution(verificationCtx, input.CorrectSolution, testCase.Input)
+		received, runErr := runJavascriptSolution(verificationCtx, input.CorrectSolution, functionName, testCase.Input)
 		if runErr != nil {
 			return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
 		}
@@ -411,7 +647,7 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 		Constraints:     input.Constraints,
 		Examples:        input.Examples,
 		StarterCode:     input.StarterCode,
-		FunctionName:    input.FunctionName,
+		FunctionName:    functionName,
 		CorrectSolution: input.CorrectSolution,
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),

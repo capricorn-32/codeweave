@@ -5,13 +5,13 @@
 ### Option 1: Docker Compose (Recommended)
 ```bash
 cd /path/to/codeweave1
-docker-compose up -d
+docker compose up -d
 ```
 
 Access:
 - Frontend: http://localhost:3000
 - Backend API: http://localhost:8080
-- PostgreSQL: localhost:5432
+- PostgreSQL: localhost:5433
 
 ### Option 2: Manual Setup
 
@@ -41,7 +41,7 @@ createdb codeweave
 
 # Install and run
 go mod download
-go run *.go
+go run ./cmd/server
 ```
 
 **Frontend:**

@@ -1,57 +1,67 @@
-# Build documentation
+# Build Guide
 
-## Quick Start
+## Local Development Build
 
-### Using Docker Compose
-```bash
-docker-compose up -d
-```
+Backend:
 
-Then access:
-- Frontend: http://localhost:3000
-- Backend: http://localhost:8080
-
-### Manual Setup
-
-**Backend:**
 ```bash
 cd backend
-go mod download
-go run *.go
+make deps
+make build
 ```
 
-**Frontend:**
+Build output:
+- `backend/codeweave-server`
+
+Frontend:
+
 ```bash
 cd frontend
 npm install
-npm start
-```
-
-## Build Artifacts
-
-### Backend
-```bash
-cd backend
-go build -o codeweave-server
-```
-
-### Frontend
-```bash
-cd frontend
 npm run build
 ```
 
-## Docker Images
+Build output:
+- `frontend/build/`
 
-Build images:
+## Run Locally (No Docker)
+
+Backend:
+
+```bash
+cd backend
+go run ./cmd/server
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm start
+```
+
+## Docker Builds
+
 ```bash
 docker build -f docker/Dockerfile.backend -t codeweave-backend .
 docker build -f docker/Dockerfile.frontend -t codeweave-frontend .
 ```
 
-## Deployment
+## Compose
 
-1. Update environment variables in docker-compose.yml
-2. Build images
-3. Push to registry (if needed)
-4. Deploy with docker-compose or Kubernetes
+Standard stack:
+
+```bash
+docker compose up -d
+```
+
+Dev overlay (hot reload):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+```
+
+## Notes
+
+- Backend entrypoint is `./cmd/server` (not `go run *.go`).
+- Contest JavaScript execution requires Node.js availability at runtime when not using container images that bundle Node.js.

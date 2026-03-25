@@ -54,3 +54,33 @@ type ContestView struct {
 	Contest *Contest `json:"contest"`
 	IsOwner bool     `json:"is_owner"`
 }
+
+type SubmissionCaseResult struct {
+	CaseID   string    `json:"case_id"`
+	CaseType string    `json:"case_type"`
+	Passed   bool      `json:"passed"`
+	Input    []float64 `json:"input"`
+	Expected []float64 `json:"expected"`
+	Received []float64 `json:"received,omitempty"`
+	Error    string    `json:"error,omitempty"`
+}
+
+type SubmissionResult struct {
+	PassedCount int                    `json:"passed_count"`
+	TotalCount  int                    `json:"total_count"`
+	Results     []SubmissionCaseResult `json:"results"`
+}
+
+type Submission struct {
+	ID          string           `json:"id" db:"id"`
+	ContestID   string           `json:"contest_id" db:"contest_id"`
+	ProblemID   string           `json:"problem_id" db:"problem_id"`
+	UserID      string           `json:"user_id" db:"user_id"`
+	Code        string           `json:"-" db:"code"`
+	Verdict     string           `json:"verdict" db:"verdict"`
+	PassedCount int              `json:"passed_count" db:"passed_count"`
+	TotalCount  int              `json:"total_count" db:"total_count"`
+	IsSampleRun bool             `json:"is_sample_run" db:"is_sample_run"`
+	Result      SubmissionResult `json:"result"`
+	CreatedAt   time.Time        `json:"created_at" db:"created_at"`
+}
