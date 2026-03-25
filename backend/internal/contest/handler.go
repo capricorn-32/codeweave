@@ -32,11 +32,9 @@ type ProblemCreatePayload struct {
 	Title           string           `json:"title"`
 	Difficulty      string           `json:"difficulty"`
 	Statement       string           `json:"statement"`
-	InputFormat     string           `json:"input_format"`
 	OutputFormat    string           `json:"output_format"`
 	Constraints     []string         `json:"constraints"`
 	Examples        []ProblemExample `json:"examples"`
-	StarterCode     string           `json:"starter_code"`
 	FunctionName    string           `json:"function_name"`
 	SampleTests     []TestCase       `json:"sample_tests"`
 	HiddenTests     []TestCase       `json:"hidden_tests"`
@@ -221,11 +219,9 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		Title:           payload.Title,
 		Difficulty:      payload.Difficulty,
 		Statement:       payload.Statement,
-		InputFormat:     payload.InputFormat,
 		OutputFormat:    payload.OutputFormat,
 		Constraints:     payload.Constraints,
 		Examples:        payload.Examples,
-		StarterCode:     payload.StarterCode,
 		FunctionName:    payload.FunctionName,
 		SampleTests:     payload.SampleTests,
 		HiddenTests:     payload.HiddenTests,

@@ -66,6 +66,29 @@ const fromLocalDateTime = (value: string): string => new Date(value).toISOString
 const getEditorDraftKey = (contestId: string, problemId: string): string =>
   `contest-editor-draft:${contestId || 'new'}:${problemId}`;
 
+const CREATE_DRAFT_STORAGE_KEY = 'contest-create-draft:v1';
+
+type ProblemArtifactState = {
+  hiddenZipFile: File | null;
+  correctSolution: string;
+  correctSolutionFileName: string;
+};
+
+type PersistedProblemArtifactState = {
+  correctSolution: string;
+  correctSolutionFileName: string;
+};
+
+type ContestCreateDraft = {
+  contestTitle: string;
+  contestDescription: string;
+  contestStartsAt: string;
+  contestEndsAt: string;
+  problems: ContestProblem[];
+  selectedProblemIndex: number;
+  problemArtifacts: Record<string, PersistedProblemArtifactState>;
+};
+
 type EditorLanguage = 'python' | 'cpp' | 'java';
 type EditorWordWrap = 'off' | 'on' | 'wordWrapColumn' | 'bounded';
 type EditorLineNumbers = 'on' | 'off' | 'relative' | 'interval';
@@ -138,7 +161,7 @@ const ContestPage: React.FC = () => {
   const [contestStartsAt, setContestStartsAt] = useState(toLocalDateTime(now));
   const [contestEndsAt, setContestEndsAt] = useState(toLocalDateTime(later));
 
-  const [problemArtifacts, setProblemArtifacts] = useState<Record<string, { hiddenZipFile: File | null; correctSolution: string }>>({});
+  const [problemArtifacts, setProblemArtifacts] = useState<Record<string, ProblemArtifactState>>({});
 
   const [problems, setProblems] = useState<ContestProblem[]>(() => {
     if (!mockContestProblems.length) {
@@ -177,9 +200,46 @@ const ContestPage: React.FC = () => {
 
       return {
         ...previous,
-        [problemId]: { hiddenZipFile: null, correctSolution: '' },
+        [problemId]: { hiddenZipFile: null, correctSolution: '', correctSolutionFileName: '' },
       };
     });
+  };
+
+  const hydrateCreateDraft = (): boolean => {
+    const rawDraft = localStorage.getItem(CREATE_DRAFT_STORAGE_KEY);
+    if (!rawDraft) {
+      return false;
+    }
+
+    try {
+      const parsed = JSON.parse(rawDraft) as ContestCreateDraft;
+      if (!Array.isArray(parsed.problems) || parsed.problems.length === 0) {
+        return false;
+      }
+
+      const normalizedIndex = Math.min(Math.max(parsed.selectedProblemIndex || 0, 0), parsed.problems.length - 1);
+      const restoredProblems = parsed.problems.map((entry) => cloneProblem(entry));
+
+      setContestTitle(parsed.contestTitle || '');
+      setContestDescription(parsed.contestDescription || '');
+      setContestStartsAt(parsed.contestStartsAt || toLocalDateTime(new Date()));
+      setContestEndsAt(parsed.contestEndsAt || toLocalDateTime(new Date(Date.now() + 60 * 60 * 1000)));
+      setProblems(restoredProblems);
+      setSelectedProblemIndex(normalizedIndex);
+      setProblemArtifacts(
+        Object.entries(parsed.problemArtifacts || {}).reduce<Record<string, ProblemArtifactState>>((acc, [problemId, value]) => {
+          acc[problemId] = {
+            hiddenZipFile: null,
+            correctSolution: value?.correctSolution || '',
+            correctSolutionFileName: value?.correctSolutionFileName || '',
+          };
+          return acc;
+        }, {})
+      );
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   useEffect(() => {
@@ -200,6 +260,35 @@ const ContestPage: React.FC = () => {
     const draftKey = getEditorDraftKey(activeContestId, problem.id);
     localStorage.setItem(draftKey, code);
   }, [activeContestId, problem?.id, code]);
+
+  useEffect(() => {
+    if (mode !== 'create') {
+      return;
+    }
+
+    const persistedArtifacts = Object.entries(problemArtifacts).reduce<Record<string, PersistedProblemArtifactState>>(
+      (acc, [problemId, value]) => {
+        acc[problemId] = {
+          correctSolution: value.correctSolution,
+          correctSolutionFileName: value.correctSolutionFileName,
+        };
+        return acc;
+      },
+      {}
+    );
+
+    const draft: ContestCreateDraft = {
+      contestTitle,
+      contestDescription,
+      contestStartsAt,
+      contestEndsAt,
+      problems,
+      selectedProblemIndex,
+      problemArtifacts: persistedArtifacts,
+    };
+
+    localStorage.setItem(CREATE_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  }, [mode, contestTitle, contestDescription, contestStartsAt, contestEndsAt, problems, selectedProblemIndex, problemArtifacts]);
 
   useEffect(() => {
     const requestedContestId = searchParams.get('contestId') || '';
@@ -241,16 +330,21 @@ const ContestPage: React.FC = () => {
         setLoadingContest(true);
 
         if (forcedCreateMode && !requestedContestId) {
-          const freshProblem = createEmptyProblem();
           setActiveContestId('');
           setIsOwner(true);
           setCanEdit(false);
           setCanDelete(false);
           setMode('create');
-          setProblems([freshProblem]);
-          setSelectedProblemIndex(0);
-          setCode(freshProblem.starterCode);
-          toast.success('Create mode enabled. Set contest details and add problems.');
+
+          if (hydrateCreateDraft()) {
+            toast.success('Restored your local contest draft.');
+          } else {
+            const freshProblem = createEmptyProblem();
+            setProblems([freshProblem]);
+            setSelectedProblemIndex(0);
+            setCode(freshProblem.starterCode);
+            toast.success('Create mode enabled. Set contest details and add problems.');
+          }
           return;
         }
 
@@ -270,6 +364,16 @@ const ContestPage: React.FC = () => {
         const firstContestId = mine[0]?.id || ongoing[0]?.id || '';
         if (firstContestId) {
           await loadContestView(firstContestId);
+          return;
+        }
+
+        if (hydrateCreateDraft()) {
+          setActiveContestId('');
+          setIsOwner(true);
+          setCanEdit(false);
+          setCanDelete(false);
+          setMode('create');
+          toast.success('Restored your local contest draft.');
           return;
         }
 
@@ -315,14 +419,27 @@ const ContestPage: React.FC = () => {
   };
 
   const handleDeleteProblem = () => {
+    const removedProblemId = problems[selectedProblemIndex]?.id;
+
     if (problems.length === 1) {
       setProblems([createEmptyProblem()]);
       setSelectedProblemIndex(0);
+      if (removedProblemId) {
+        localStorage.removeItem(getEditorDraftKey(activeContestId, removedProblemId));
+      }
       return;
     }
 
     setProblems((previous) => previous.filter((_, index) => index !== selectedProblemIndex));
     setSelectedProblemIndex((previous) => Math.max(0, previous - 1));
+    if (removedProblemId) {
+      setProblemArtifacts((previous) => {
+        const next = { ...previous };
+        delete next[removedProblemId];
+        return next;
+      });
+      localStorage.removeItem(getEditorDraftKey(activeContestId, removedProblemId));
+    }
   };
 
   const handleCreateContest = async () => {
@@ -389,6 +506,7 @@ const ContestPage: React.FC = () => {
       setProblems([freshProblem]);
       setSelectedProblemIndex(0);
       setProblemArtifacts({});
+      localStorage.removeItem(CREATE_DRAFT_STORAGE_KEY);
       setCode(freshProblem.starterCode);
       setRunResult(null);
       setSubmitResult(null);
@@ -428,11 +546,9 @@ const ContestPage: React.FC = () => {
           title: problem.title,
           difficulty: problem.difficulty,
           statement: problem.statement,
-          input_format: problem.inputFormat,
           output_format: problem.outputFormat,
           constraints: problem.constraints,
           examples: problem.examples,
-          starter_code: problem.starterCode,
           function_name: problem.functionName,
           sample_tests: problem.sampleTests,
           hidden_tests: problem.hiddenTests,
@@ -704,9 +820,11 @@ const ContestPage: React.FC = () => {
       ) : null}
 
       <div
-        className="grid gap-3 flex-1 min-h-0
-        grid-cols-1 grid-rows-[auto_auto_minmax(340px,1fr)_245px]
-        lg:grid-cols-[62px_minmax(400px,600px)_minmax(0,1fr)] lg:grid-rows-[minmax(390px,1fr)_245px]"
+        className={`grid gap-3 flex-1 min-h-0 ${
+          mode === 'arena'
+            ? 'grid-cols-1 grid-rows-[auto_auto_minmax(340px,1fr)_245px] lg:grid-cols-[62px_minmax(400px,600px)_minmax(0,1fr)] lg:grid-rows-[minmax(390px,1fr)_245px]'
+            : 'grid-cols-1 grid-rows-[auto_auto] lg:grid-cols-[62px_minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]'
+        }`}
       >
         <aside className="border border-line-default rounded-card bg-bg-elevated shadow-card p-2 flex flex-row lg:flex-col justify-start lg:justify-start items-center gap-2 lg:row-[1/span_2]">
           {/* <p className="mb-1 text-[10px] text-center text-text-muted uppercase tracking-widest font-medium">Problems</p> */}
@@ -726,7 +844,7 @@ const ContestPage: React.FC = () => {
           ))}
         </aside>
 
-        <section className="border border-line-default rounded-card bg-bg-elevated shadow-card p-4 overflow-y-auto lg:row-[1/span_2]">
+        <section className={`border border-line-default rounded-card bg-bg-elevated shadow-card p-4 overflow-y-auto ${mode === 'arena' ? 'lg:row-[1/span_2]' : 'lg:col-[2] lg:row-[1]'}`}>
           {loadingContest ? <p className="text-text-muted text-sm mb-3">Loading contest...</p> : null}
 
           {mode === 'arena' ? (
@@ -881,25 +999,14 @@ const ContestPage: React.FC = () => {
                 />
               </label>
 
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
-                <label className="text-xs text-text-muted flex flex-col gap-1">
-                  Input Format
-                  <textarea
-                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[100px]"
-                    value={problem.inputFormat}
-                    onChange={(event) => updateProblem((previous) => ({ ...previous, inputFormat: event.target.value }))}
-                  />
-                </label>
-
-                <label className="text-xs text-text-muted flex flex-col gap-1">
-                  Output Format
-                  <textarea
-                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[100px]"
-                    value={problem.outputFormat}
-                    onChange={(event) => updateProblem((previous) => ({ ...previous, outputFormat: event.target.value }))}
-                  />
-                </label>
-              </div>
+              <label className="text-xs text-text-muted flex flex-col gap-1">
+                Output Format
+                <textarea
+                  className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[100px]"
+                  value={problem.outputFormat}
+                  onChange={(event) => updateProblem((previous) => ({ ...previous, outputFormat: event.target.value }))}
+                />
+              </label>
 
               <div className="border border-line-strong rounded-lg bg-bg-soft p-2.5">
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -1024,7 +1131,8 @@ const ContestPage: React.FC = () => {
           )}
         </section>
 
-        <section className="flex flex-col min-h-0 border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
+        {mode === 'arena' ? (
+          <section className="flex flex-col min-h-0 border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
           <div className="border-b border-line-default p-2 flex justify-between items-center gap-2.5 bg-bg-soft">
             <div className="flex items-center gap-2">
               <span className="text-xs uppercase tracking-wider text-text-muted">Language</span>
@@ -1213,10 +1321,6 @@ const ContestPage: React.FC = () => {
               onChange={(value) => {
                 const next = value || '';
                 setCode(next);
-
-                if (mode === 'create') {
-                  updateProblem((previous) => ({ ...previous, starterCode: next }));
-                }
               }}
               theme="vs-dark"
               options={{
@@ -1235,9 +1339,10 @@ const ContestPage: React.FC = () => {
               }}
             />
           </div>
-        </section>
+          </section>
+        ) : null}
 
-        <section className="border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden">
+        <section className={`border border-line-default rounded-card bg-bg-elevated shadow-card overflow-hidden ${mode === 'create' ? 'lg:col-[3] lg:row-[1]' : ''}`}>
           <div className="p-3 text-sm text-text-default overflow-y-auto h-full flex flex-col gap-3">
             {mode === 'arena' ? (
               <>
@@ -1307,6 +1412,7 @@ const ContestPage: React.FC = () => {
                           [problem.id]: {
                             hiddenZipFile: file,
                             correctSolution: previous[problem.id]?.correctSolution || '',
+                            correctSolutionFileName: previous[problem.id]?.correctSolutionFileName || '',
                           },
                         }));
                       }}
@@ -1314,22 +1420,49 @@ const ContestPage: React.FC = () => {
                   </label>
 
                   <label className="text-xs text-text-muted flex flex-col gap-1 mt-2">
-                    Correct Solution (must pass hidden tests)
-                    <textarea
-                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2 min-h-[120px] font-mono"
-                      value={problemArtifacts[problem.id]?.correctSolution || ''}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setProblemArtifacts((previous) => ({
-                          ...previous,
-                          [problem.id]: {
-                            hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
-                            correctSolution: value,
-                          },
-                        }));
+                    Correct Solution File (required, JavaScript source)
+                    <input
+                      type="file"
+                      accept=".js,.txt"
+                      className="border border-line-strong rounded-md bg-bg-elevated text-text-default p-2"
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0] || null;
+
+                        if (!file) {
+                          setProblemArtifacts((previous) => ({
+                            ...previous,
+                            [problem.id]: {
+                              hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+                              correctSolution: '',
+                              correctSolutionFileName: '',
+                            },
+                          }));
+                          return;
+                        }
+
+                        try {
+                          const content = await file.text();
+                          setProblemArtifacts((previous) => ({
+                            ...previous,
+                            [problem.id]: {
+                              hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+                              correctSolution: content,
+                              correctSolutionFileName: file.name,
+                            },
+                          }));
+                          toast.success(`Loaded correct solution file: ${file.name}`);
+                        } catch {
+                          toast.error('Unable to read correct solution file.');
+                        }
                       }}
                     />
                   </label>
+
+                  {problemArtifacts[problem.id]?.correctSolutionFileName ? (
+                    <p className="text-xs text-text-muted mt-2">
+                      Selected file: {problemArtifacts[problem.id]?.correctSolutionFileName}
+                    </p>
+                  ) : null}
 
                   <button
                     className="mt-2 border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"

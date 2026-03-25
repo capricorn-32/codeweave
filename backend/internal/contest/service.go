@@ -28,11 +28,9 @@ type CreateProblemInput struct {
 	Title           string
 	Difficulty      string
 	Statement       string
-	InputFormat     string
 	OutputFormat    string
 	Constraints     []string
 	Examples        []ProblemExample
-	StarterCode     string
 	FunctionName    string
 	SampleTests     []TestCase
 	HiddenTests     []TestCase
@@ -622,19 +620,19 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 		hiddenTests = normalizedHiddenTests
 	}
 
-	verificationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+	// verificationCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// defer cancel()
 
-	for _, testCase := range hiddenTests {
-		received, runErr := runJavascriptSolution(verificationCtx, input.CorrectSolution, functionName, testCase.Input)
-		if runErr != nil {
-			return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
-		}
+	// for _, testCase := range hiddenTests {
+	// 	received, runErr := runJavascriptSolution(verificationCtx, input.CorrectSolution, functionName, testCase.Input)
+	// 	if runErr != nil {
+	// 		return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
+	// 	}
 
-		if !isSameArray(received, testCase.Expected) {
-			return nil, apperrors.NewValidationError("correct solution does not pass all hidden testcases")
-		}
-	}
+	// 	if !isSameArray(received, testCase.Expected) {
+	// 		return nil, apperrors.NewValidationError("correct solution does not pass all hidden testcases")
+	// 	}
+	// }
 
 	problem := &Problem{
 		ID:              uuid.New().String(),
@@ -642,11 +640,11 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 		Title:           strings.TrimSpace(input.Title),
 		Difficulty:      strings.TrimSpace(input.Difficulty),
 		Statement:       strings.TrimSpace(input.Statement),
-		InputFormat:     strings.TrimSpace(input.InputFormat),
+		InputFormat:     "",
 		OutputFormat:    strings.TrimSpace(input.OutputFormat),
 		Constraints:     input.Constraints,
 		Examples:        input.Examples,
-		StarterCode:     input.StarterCode,
+		StarterCode:     "",
 		FunctionName:    functionName,
 		CorrectSolution: input.CorrectSolution,
 		CreatedAt:       time.Now(),

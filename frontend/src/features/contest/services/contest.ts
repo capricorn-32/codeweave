@@ -26,11 +26,9 @@ export interface CreateProblemPayload {
   title: string;
   difficulty: ContestProblem['difficulty'];
   statement: string;
-  input_format: string;
   output_format: string;
   constraints: string[];
   examples: ContestProblem['examples'];
-  starter_code: string;
   function_name: string;
   sample_tests: ContestTestCase[];
   hidden_tests: ContestTestCase[];
