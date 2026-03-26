@@ -28,6 +28,15 @@ const normalizeArray = (value: unknown): number[] | null => {
   return value;
 };
 
+const parseTestInput = (input: string): number[] => {
+  return input
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+    .map((entry) => Number(entry))
+    .filter((entry) => !Number.isNaN(entry));
+};
+
 const isEqual = (left: number[], right: number[]): boolean => {
   if (left.length !== right.length) {
     return false;
@@ -47,7 +56,9 @@ const runCase = (
   testCase: ContestTestCase
 ): JudgeCaseResult => {
   try {
-    const receivedRaw = solution([...testCase.input]);
+    const parsedInput = parseTestInput(testCase.input);
+    const parsedExpected = parseTestInput(testCase.expected);
+    const receivedRaw = solution(parsedInput);
     const received = normalizeArray(receivedRaw);
 
     if (!received) {
@@ -61,11 +72,12 @@ const runCase = (
       };
     }
 
+    const receivedStr = received.join(' ');
     return {
       caseId: testCase.id,
-      passed: isEqual(received, testCase.expected),
+      passed: isEqual(received, parsedExpected),
       expected: testCase.expected,
-      received,
+      received: receivedStr,
       input: testCase.input,
     };
   } catch (err) {

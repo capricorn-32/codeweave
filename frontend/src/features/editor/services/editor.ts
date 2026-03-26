@@ -2,6 +2,7 @@ import axios from 'axios';
 import { API_URL, WS_BASE_URL } from '../../../config';
 import { useAuthStore } from '../../auth/store/authStore';
 import { File, Collaborator, Session, SessionPresence, CompileResponse } from '../types';
+import { normalizeAuthToken } from '../../../shared/utils/authToken';
 
 export type { File, Collaborator, Session, SessionPresence, CompileResponse };
 
@@ -10,7 +11,7 @@ const client = axios.create({
 });
 
 client.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().accessToken || localStorage.getItem('accessToken');
+  const token = normalizeAuthToken(useAuthStore.getState().accessToken || localStorage.getItem('accessToken'));
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -65,6 +66,7 @@ export const editorService = {
     const base = WS_BASE_URL.replace(/^http/, 'ws').replace(/\/+$/, '');
     const encodedName = encodeURIComponent(username || 'anonymous');
     const encodedClientId = encodeURIComponent(clientId || 'anonymous-client');
-    return `${base}/ws/${sessionId}?token=${encodeURIComponent(token)}&username=${encodedName}&client_id=${encodedClientId}`;
+    const normalizedToken = normalizeAuthToken(token) || '';
+    return `${base}/ws/${sessionId}?token=${encodeURIComponent(normalizedToken)}&username=${encodedName}&client_id=${encodedClientId}`;
   },
 };

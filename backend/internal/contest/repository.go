@@ -13,12 +13,14 @@ import (
 
 type Repository interface {
 	CreateContest(ctx context.Context, contest *Contest) error
+	UpdateContest(ctx context.Context, contest *Contest) error
 	DeleteContest(ctx context.Context, id string) error
 	ListUpcoming(ctx context.Context, now time.Time, limit int) ([]*Contest, error)
 	ListOngoing(ctx context.Context, now time.Time, limit int) ([]*Contest, error)
 	ListByOwner(ctx context.Context, ownerID string, limit int) ([]*Contest, error)
 	GetByID(ctx context.Context, id string) (*Contest, error)
 	CreateProblem(ctx context.Context, problem *Problem) error
+	DeleteProblem(ctx context.Context, contestID, problemID string) error
 	CreateTestCases(ctx context.Context, testCases []TestCase) error
 	ListProblems(ctx context.Context, contestID string) ([]*Problem, error)
 	GetProblemByID(ctx context.Context, contestID, problemID string) (*Problem, error)
@@ -44,6 +46,30 @@ func (r *DBRepository) CreateContest(ctx context.Context, contest *Contest) erro
 	_, err := r.db.ExecContext(ctx, query, contest.ID, contest.Title, contest.Description, contest.OwnerID, contest.StartsAt, contest.EndsAt)
 	if err != nil {
 		return apperrors.NewInternalError("failed to create contest", err)
+	}
+
+	return nil
+}
+
+func (r *DBRepository) UpdateContest(ctx context.Context, contest *Contest) error {
+	query := `
+		UPDATE contests
+		SET title = $2, description = $3, starts_at = $4, ends_at = $5, updated_at = NOW()
+		WHERE id = $1
+	`
+
+	result, err := r.db.ExecContext(ctx, query, contest.ID, contest.Title, contest.Description, contest.StartsAt, contest.EndsAt)
+	if err != nil {
+		return apperrors.NewInternalError("failed to update contest", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return apperrors.NewInternalError("failed to get affected rows", err)
+	}
+
+	if rows == 0 {
+		return apperrors.NewNotFoundError("contest")
 	}
 
 	return nil
@@ -211,6 +237,28 @@ func (r *DBRepository) CreateProblem(ctx context.Context, problem *Problem) erro
 	)
 	if execErr != nil {
 		return apperrors.NewInternalError("failed to create contest problem", execErr)
+	}
+
+	return nil
+}
+
+func (r *DBRepository) DeleteProblem(ctx context.Context, contestID, problemID string) error {
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM contest_test_cases WHERE problem_id = $1`, problemID); err != nil {
+		return apperrors.NewInternalError("failed to delete problem testcases", err)
+	}
+
+	result, err := r.db.ExecContext(ctx, `DELETE FROM contest_problems WHERE contest_id = $1 AND id = $2`, contestID, problemID)
+	if err != nil {
+		return apperrors.NewInternalError("failed to delete contest problem", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return apperrors.NewInternalError("failed to get affected rows", err)
+	}
+
+	if rows == 0 {
+		return apperrors.NewNotFoundError("problem")
 	}
 
 	return nil

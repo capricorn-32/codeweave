@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	apperrors "github.com/codeweave/backend/pkg/errors"
 	"github.com/gin-gonic/gin"
@@ -37,10 +38,96 @@ type ProblemCreatePayload struct {
 	Constraints     []string         `json:"constraints"`
 	Examples        []ProblemExample `json:"examples"`
 	FunctionName    string           `json:"function_name"`
-	SampleTests     []TestCase       `json:"sample_tests"`
-	HiddenTests     []TestCase       `json:"hidden_tests"`
+	SampleTests     []TestCase       `json:"-"`
+	HiddenTests     []TestCase       `json:"-"`
 	CorrectSolution string           `json:"correct_solution"`
 	Language        string           `json:"language"`
+}
+
+type problemCreatePayloadRaw struct {
+	Title           string                   `json:"title"`
+	Difficulty      string                   `json:"difficulty"`
+	Statement       string                   `json:"statement"`
+	OutputFormat    string                   `json:"output_format"`
+	Constraints     []string                 `json:"constraints"`
+	Examples        []ProblemExample         `json:"examples"`
+	FunctionName    string                   `json:"function_name"`
+	SampleTests     []problemTestCasePayload `json:"sample_tests"`
+	HiddenTests     []problemTestCasePayload `json:"hidden_tests"`
+	CorrectSolution string                   `json:"correct_solution"`
+	Language        string                   `json:"language"`
+}
+
+type problemTestCasePayload struct {
+	ID          string          `json:"id"`
+	CaseType    string          `json:"case_type"`
+	Input       json.RawMessage `json:"input"`
+	Expected    json.RawMessage `json:"expected"`
+	Explanation string          `json:"explanation"`
+	Order       int             `json:"order"`
+}
+
+func parseNumberListRaw(raw json.RawMessage) ([]float64, error) {
+	if len(raw) == 0 {
+		return []float64{}, nil
+	}
+
+	var numbers []float64
+	if err := json.Unmarshal(raw, &numbers); err == nil {
+		return numbers, nil
+	}
+
+	var asString string
+	if err := json.Unmarshal(raw, &asString); err == nil {
+		parts := strings.FieldsFunc(asString, func(r rune) bool {
+			return unicode.IsSpace(r) || r == ','
+		})
+		if len(parts) == 0 {
+			return []float64{}, nil
+		}
+
+		parsed := make([]float64, 0, len(parts))
+		for _, part := range parts {
+			value, parseErr := strconv.ParseFloat(strings.TrimSpace(part), 64)
+			if parseErr != nil {
+				return nil, apperrors.NewValidationError("invalid testcase value")
+			}
+			parsed = append(parsed, value)
+		}
+		return parsed, nil
+	}
+
+	return nil, apperrors.NewValidationError("invalid testcase format")
+}
+
+func mapProblemTestCases(rawCases []problemTestCasePayload, caseType string) ([]TestCase, error) {
+	mapped := make([]TestCase, 0, len(rawCases))
+	for index, rawCase := range rawCases {
+		input, inputErr := parseNumberListRaw(rawCase.Input)
+		if inputErr != nil {
+			return nil, inputErr
+		}
+		expected, expectedErr := parseNumberListRaw(rawCase.Expected)
+		if expectedErr != nil {
+			return nil, expectedErr
+		}
+
+		entryCaseType := strings.TrimSpace(rawCase.CaseType)
+		if entryCaseType == "" {
+			entryCaseType = caseType
+		}
+
+		mapped = append(mapped, TestCase{
+			ID:          strings.TrimSpace(rawCase.ID),
+			CaseType:    entryCaseType,
+			Input:       input,
+			Expected:    expected,
+			Explanation: strings.TrimSpace(rawCase.Explanation),
+			Order:       index,
+		})
+	}
+
+	return mapped, nil
 }
 
 type SolveProblemRequest struct {
@@ -100,6 +187,54 @@ func (h *Handler) CreateContest(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, contest)
+}
+
+func (h *Handler) UpdateContest(c *gin.Context) {
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	contestID := strings.TrimSpace(c.Param("id"))
+	if contestID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id is required"})
+		return
+	}
+
+	var req CreateContestRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	startsAt, startsErr := parseTime(req.StartsAt)
+	if startsErr != nil {
+		appErr := apperrors.GetAppError(startsErr)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	endsAt, endsErr := parseTime(req.EndsAt)
+	if endsErr != nil {
+		appErr := apperrors.GetAppError(endsErr)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	contest, err := h.service.UpdateContest(c.Request.Context(), userID, contestID, UpdateContestInput{
+		Title:       req.Title,
+		Description: req.Description,
+		StartsAt:    startsAt,
+		EndsAt:      endsAt,
+	})
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, contest)
 }
 
 func (h *Handler) DeleteContest(c *gin.Context) {
@@ -196,10 +331,38 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 		return
 	}
 
-	var payload ProblemCreatePayload
-	if err := json.Unmarshal([]byte(payloadRaw), &payload); err != nil {
+	var rawPayload problemCreatePayloadRaw
+	if err := json.Unmarshal([]byte(payloadRaw), &rawPayload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid problem_json payload"})
 		return
+	}
+
+	sampleTests, sampleErr := mapProblemTestCases(rawPayload.SampleTests, "sample")
+	if sampleErr != nil {
+		appErr := apperrors.GetAppError(sampleErr)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	hiddenTests, hiddenErr := mapProblemTestCases(rawPayload.HiddenTests, "hidden")
+	if hiddenErr != nil {
+		appErr := apperrors.GetAppError(hiddenErr)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	payload := ProblemCreatePayload{
+		Title:           rawPayload.Title,
+		Difficulty:      rawPayload.Difficulty,
+		Statement:       rawPayload.Statement,
+		OutputFormat:    rawPayload.OutputFormat,
+		Constraints:     rawPayload.Constraints,
+		Examples:        rawPayload.Examples,
+		FunctionName:    rawPayload.FunctionName,
+		SampleTests:     sampleTests,
+		HiddenTests:     hiddenTests,
+		CorrectSolution: rawPayload.CorrectSolution,
+		Language:        rawPayload.Language,
 	}
 
 	var zipData []byte
@@ -260,6 +423,25 @@ func (h *Handler) CreateProblem(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, problem)
+}
+
+func (h *Handler) DeleteProblem(c *gin.Context) {
+	userID := c.GetString("user_id")
+	contestID := strings.TrimSpace(c.Param("id"))
+	problemID := strings.TrimSpace(c.Param("problem_id"))
+	if contestID == "" || problemID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "contest id and problem id are required"})
+		return
+	}
+
+	err := h.service.DeleteProblem(c.Request.Context(), userID, contestID, problemID)
+	if err != nil {
+		appErr := apperrors.GetAppError(err)
+		c.JSON(appErr.Code, gin.H{"error": appErr.Message})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "problem deleted successfully"})
 }
 
 func (h *Handler) ListProblems(c *gin.Context) {

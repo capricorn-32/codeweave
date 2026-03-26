@@ -2,13 +2,14 @@ import axios from 'axios';
 import { API_URL } from '../../../config';
 import { useAuthStore } from '../../auth/store/authStore';
 import { ContestProblem, ContestSummary, ContestViewResponse, ContestTestCase, Submission } from '../types';
+import { normalizeAuthToken } from '../../../shared/utils/authToken';
 
 const client = axios.create({
   baseURL: API_URL,
 });
 
 client.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().accessToken || localStorage.getItem('accessToken');
+  const token = normalizeAuthToken(useAuthStore.getState().accessToken || localStorage.getItem('accessToken'));
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -39,14 +40,74 @@ export interface SolveProblemPayload {
   code: string;
 }
 
-const mapTestCase = (testCase: any): ContestTestCase => ({
-  id: testCase.id || '',
-  input: Array.isArray(testCase.input) ? testCase.input : [],
-  expected: Array.isArray(testCase.expected) ? testCase.expected : [],
-  case_type: testCase.case_type || 'sample',
-  explanation: testCase.explanation || '',
-  order: testCase.order || 1,
-});
+const numberToToken = (value: number): string =>
+  Number.isInteger(value) ? String(value) : String(value);
+
+const formatCaseInputFromArray = (values: number[]): string => {
+  if (!values.length) {
+    return '';
+  }
+
+  const fallback = values.map(numberToToken).join(' ');
+  const t = values[0];
+  if (!Number.isInteger(t) || t <= 0) {
+    return fallback;
+  }
+
+  let cursor = 1;
+  const lines: string[] = [String(t)];
+  for (let i = 0; i < t; i += 1) {
+    if (cursor >= values.length) {
+      return fallback;
+    }
+
+    const n = values[cursor];
+    if (!Number.isInteger(n) || n < 0) {
+      return fallback;
+    }
+    cursor += 1;
+
+    if (cursor + n > values.length) {
+      return fallback;
+    }
+
+    lines.push(String(n));
+    lines.push(values.slice(cursor, cursor + n).map(numberToToken).join(' '));
+    cursor += n;
+  }
+
+  if (cursor !== values.length) {
+    return fallback;
+  }
+
+  return lines.join('\n');
+};
+
+const mapTestCase = (testCase: any): ContestTestCase => {
+  let input = '';
+  let expected = '';
+
+  if (typeof testCase.input === 'string') {
+    input = testCase.input;
+  } else if (Array.isArray(testCase.input)) {
+    input = formatCaseInputFromArray(testCase.input);
+  }
+
+  if (typeof testCase.expected === 'string') {
+    expected = testCase.expected;
+  } else if (Array.isArray(testCase.expected)) {
+    expected = testCase.expected.join(' ');
+  }
+
+  return {
+    id: testCase.id || '',
+    input,
+    expected,
+    case_type: testCase.case_type || 'sample',
+    explanation: testCase.explanation || '',
+    order: testCase.order || 1,
+  };
+};
 
 const mapProblemFromApi = (raw: any): ContestProblem => ({
   id: raw.id,
@@ -75,6 +136,8 @@ export const contestService = {
 
   createContest: (payload: CreateContestPayload) => client.post<ContestSummary>('/contests', payload),
 
+  updateContest: (id: string, payload: CreateContestPayload) => client.put<ContestSummary>(`/contests/${id}`, payload),
+
   deleteContest: (id: string) => client.delete<{ message: string }>(`/contests/${id}`),
 
   createProblem: (
@@ -98,6 +161,9 @@ export const contestService = {
       },
     });
   },
+
+  deleteProblem: (contestId: string, problemId: string) =>
+    client.delete<{ message: string }>(`/contests/${contestId}/problems/${problemId}`),
 
   // New API methods for problem solving
   listProblems: (contestId: string) =>

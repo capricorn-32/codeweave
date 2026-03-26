@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/auth';
+import { normalizeAuthToken } from '../shared/utils/authToken';
 
 const API_URL_FALLBACK = 'http://localhost:8080/api/v1';
 const WS_URL_FALLBACK = 'http://localhost:8080';
@@ -102,7 +103,7 @@ const client = axios.create({
 });
 
 client.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().accessToken || localStorage.getItem('accessToken');
+  const token = normalizeAuthToken(useAuthStore.getState().accessToken || localStorage.getItem('accessToken'));
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -176,7 +177,8 @@ export const apiService = {
     const base = WS_BASE_URL.replace(/^http/, 'ws').replace(/\/+$/, '');
     const encodedName = encodeURIComponent(username || 'anonymous');
     const encodedClientId = encodeURIComponent(clientId || 'anonymous-client');
-    return `${base}/ws/${sessionId}?token=${encodeURIComponent(token)}&username=${encodedName}&client_id=${encodedClientId}`;
+    const normalizedToken = normalizeAuthToken(token) || '';
+    return `${base}/ws/${sessionId}?token=${encodeURIComponent(normalizedToken)}&username=${encodedName}&client_id=${encodedClientId}`;
   },
 };
 

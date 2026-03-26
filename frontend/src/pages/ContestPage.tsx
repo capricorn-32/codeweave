@@ -8,21 +8,77 @@ import { ContestProblem, ContestTestCase, ContestViewResponse, JudgeRunResult } 
 
 const createId = (prefix: string): string => `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
-const parseNumberArray = (value: string): number[] => {
-  return value
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== '')
-    .map((entry) => Number(entry))
-    .filter((entry) => !Number.isNaN(entry));
+const formatTestInput = (value: string): string => value;
+
+const numberToToken = (value: number): string =>
+  Number.isInteger(value) ? String(value) : String(value);
+
+const formatCaseInputFromArray = (values: number[]): string => {
+  if (!values.length) {
+    return '';
+  }
+
+  const fallback = values.map(numberToToken).join(' ');
+  const t = values[0];
+  if (!Number.isInteger(t) || t <= 0) {
+    return fallback;
+  }
+
+  let cursor = 1;
+  const lines: string[] = [String(t)];
+  for (let i = 0; i < t; i += 1) {
+    if (cursor >= values.length) {
+      return fallback;
+    }
+
+    const n = values[cursor];
+    if (!Number.isInteger(n) || n < 0) {
+      return fallback;
+    }
+    cursor += 1;
+
+    if (cursor+n > values.length) {
+      return fallback;
+    }
+
+    lines.push(String(n));
+    lines.push(values.slice(cursor, cursor + n).map(numberToToken).join(' '));
+    cursor += n;
+  }
+
+  if (cursor !== values.length) {
+    return fallback;
+  }
+
+  return lines.join('\n');
 };
 
-const formatNumberArray = (value: number[]): string => value.join(', ');
+const mapCaseInputToString = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return formatCaseInputFromArray(value as number[]);
+  }
+  return '';
+};
+
+const mapCaseOutputToString = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return (value as number[]).map(numberToToken).join(' ');
+  }
+  return '';
+};
+
+type VerificationStatus = 'idle' | 'pending' | 'passed' | 'failed';
 
 const createEmptyTestCase = (kind: 'sample' | 'hidden'): ContestTestCase => ({
   id: createId(kind),
-  input: [],
-  expected: [],
+  input: '',
+  expected: '',
   case_type: kind,
   explanation: '',
   order: 1,
@@ -73,11 +129,15 @@ type ProblemArtifactState = {
   correctSolutionFile: File | null;
   correctSolution: string;
   correctSolutionFileName: string;
+  verificationStatus: VerificationStatus;
+  verificationMessage: string;
 };
 
 type PersistedProblemArtifactState = {
   correctSolution: string;
   correctSolutionFileName: string;
+  verificationStatus: VerificationStatus;
+  verificationMessage: string;
 };
 
 type ContestCreateDraft = {
@@ -102,14 +162,16 @@ const editorLanguageToMonacoLanguage = (language: EditorLanguage): string => {
 };
 
 const mapApiProblem = (raw: any): ContestProblem => {
-  const mapTest = (testCase: any): ContestTestCase => ({
-    id: testCase.id || createId('test'),
-    input: Array.isArray(testCase.input) ? testCase.input : [],
-    expected: Array.isArray(testCase.expected) ? testCase.expected : [],
-    case_type: testCase.case_type || 'sample',
-    explanation: testCase.explanation || '',
-    order: testCase.order || 1,
-  });
+  const mapTest = (testCase: any): ContestTestCase => {
+    return {
+      id: testCase.id || createId('test'),
+      input: mapCaseInputToString(testCase.input),
+      expected: mapCaseOutputToString(testCase.expected),
+      case_type: testCase.case_type || 'sample',
+      explanation: testCase.explanation || '',
+      order: testCase.order || 1,
+    };
+  };
 
   return {
     id: raw.id,
@@ -136,13 +198,13 @@ const cloneProblem = (problem: ContestProblem): ContestProblem => ({
   examples: problem.examples.map((example) => ({ ...example })),
   sampleTests: problem.sampleTests.map((testCase) => ({
     ...testCase,
-    input: [...testCase.input],
-    expected: [...testCase.expected],
+    input: testCase.input,
+    expected: testCase.expected,
   })),
   hiddenTests: problem.hiddenTests.map((testCase) => ({
     ...testCase,
-    input: [...testCase.input],
-    expected: [...testCase.expected],
+    input: testCase.input,
+    expected: testCase.expected,
   })),
 });
 
@@ -201,7 +263,14 @@ const ContestPage: React.FC = () => {
 
       return {
         ...previous,
-        [problemId]: { hiddenZipFile: null, correctSolutionFile: null, correctSolution: '', correctSolutionFileName: '' },
+        [problemId]: {
+          hiddenZipFile: null,
+          correctSolutionFile: null,
+          correctSolution: '',
+          correctSolutionFileName: '',
+          verificationStatus: 'idle',
+          verificationMessage: '',
+        },
       };
     });
   };
@@ -234,6 +303,8 @@ const ContestPage: React.FC = () => {
             correctSolutionFile: null,
             correctSolution: value?.correctSolution || '',
             correctSolutionFileName: value?.correctSolutionFileName || '',
+            verificationStatus: value?.verificationStatus || 'idle',
+            verificationMessage: value?.verificationMessage || '',
           };
           return acc;
         }, {})
@@ -273,6 +344,8 @@ const ContestPage: React.FC = () => {
         acc[problemId] = {
           correctSolution: value.correctSolution,
           correctSolutionFileName: value.correctSolutionFileName,
+          verificationStatus: value.verificationStatus,
+          verificationMessage: value.verificationMessage,
         };
         return acc;
       },
@@ -407,6 +480,7 @@ const ContestPage: React.FC = () => {
   }, [problem.sampleTests.length, selectedSampleIndex]);
 
   const selectedSample = problem.sampleTests[selectedSampleIndex];
+  const currentProblemArtifact = problemArtifacts[problem.id];
 
   const updateProblem = (updater: (value: ContestProblem) => ContestProblem) => {
     setProblems((previous) => previous.map((entry, index) => (index === selectedProblemIndex ? updater(entry) : entry)));
@@ -420,12 +494,63 @@ const ContestPage: React.FC = () => {
     ensureArtifact(nextProblem.id);
   };
 
-  const handleDeleteProblem = () => {
+  const handleDeleteProblem = async () => {
     const removedProblemId = problems[selectedProblemIndex]?.id;
 
+    if (!removedProblemId) {
+      return;
+    }
+
+    if (activeContestId && problem.contest_id) {
+      const shouldDelete = window.confirm('Delete this problem from contest? This action cannot be undone.');
+      if (!shouldDelete) {
+        return;
+      }
+
+      try {
+        await contestService.deleteProblem(activeContestId, removedProblemId);
+
+        const viewResponse = await contestService.getContest(activeContestId);
+        const mapped = Array.isArray(viewResponse.data.contest.problems)
+          ? viewResponse.data.contest.problems.map((entry: any) => mapApiProblem(entry))
+          : [];
+
+        if (mapped.length > 0) {
+          setProblems(mapped);
+          setSelectedProblemIndex((previous) => Math.min(previous, mapped.length - 1));
+        } else {
+          const freshProblem = createEmptyProblem();
+          setProblems([freshProblem]);
+          setSelectedProblemIndex(0);
+        }
+
+        setProblemArtifacts((previous) => {
+          const next = { ...previous };
+          delete next[removedProblemId];
+          return next;
+        });
+        localStorage.removeItem(getEditorDraftKey(activeContestId, removedProblemId));
+        toast.success('Problem deleted successfully.');
+      } catch (error: any) {
+        toast.error(error?.response?.data?.error || 'Failed to delete problem.');
+      }
+      return;
+    }
+
     if (problems.length === 1) {
-      setProblems([createEmptyProblem()]);
+      const freshProblem = createEmptyProblem();
+      setProblems([freshProblem]);
       setSelectedProblemIndex(0);
+      setProblemArtifacts({
+        [freshProblem.id]: {
+          hiddenZipFile: null,
+          correctSolutionFile: null,
+          correctSolution: '',
+          correctSolutionFileName: '',
+          verificationStatus: 'idle',
+          verificationMessage: '',
+        },
+      });
       if (removedProblemId) {
         localStorage.removeItem(getEditorDraftKey(activeContestId, removedProblemId));
       }
@@ -444,19 +569,22 @@ const ContestPage: React.FC = () => {
     }
   };
 
-  const handleCreateContest = async () => {
+  const handleSaveContestMetadata = async () => {
     if (!contestTitle.trim()) {
       toast.error('Contest title is required.');
       return;
     }
 
     try {
-      const response = await contestService.createContest({
+      const payload = {
         title: contestTitle,
         description: contestDescription,
         starts_at: fromLocalDateTime(contestStartsAt),
         ends_at: fromLocalDateTime(contestEndsAt),
-      });
+      };
+      const response = activeContestId
+        ? await contestService.updateContest(activeContestId, payload)
+        : await contestService.createContest(payload);
       const ownerCanEdit = new Date(fromLocalDateTime(contestEndsAt)).getTime() > Date.now();
       const ownerCanDelete = new Date(fromLocalDateTime(contestStartsAt)).getTime() > Date.now();
 
@@ -465,7 +593,9 @@ const ContestPage: React.FC = () => {
       setCanEdit(ownerCanEdit);
       setCanDelete(ownerCanDelete);
       setMode(ownerCanEdit ? 'create' : 'arena');
-      if (ownerCanDelete) {
+      if (activeContestId) {
+        toast.success('Contest metadata updated successfully.');
+      } else if (ownerCanDelete) {
         toast.success('Contest created. You can add problems, edit metadata, or delete before it starts.');
       } else if (ownerCanEdit) {
         toast.success('Contest created and ongoing. You can still edit problems but cannot delete the contest.');
@@ -473,7 +603,7 @@ const ContestPage: React.FC = () => {
         toast('Contest created but already ended. Owner access is read-only.');
       }
     } catch (error: any) {
-      toast.error(error?.response?.data?.error || 'Failed to create contest.');
+      toast.error(error?.response?.data?.error || 'Failed to save contest metadata.');
     }
   };
 
@@ -543,7 +673,7 @@ const ContestPage: React.FC = () => {
     }
 
     try {
-      await contestService.createProblem(
+      const saveResponse = await contestService.createProblem(
         activeContestId,
         {
           title: problem.title,
@@ -567,12 +697,48 @@ const ContestPage: React.FC = () => {
         : [];
 
       if (mapped.length > 0) {
+        const savedProblemId = saveResponse.data.id;
+        const sourceArtifact = problemArtifacts[problem.id] || {
+          hiddenZipFile: null,
+          correctSolutionFile: null,
+          correctSolution: '',
+          correctSolutionFileName: '',
+          verificationStatus: 'idle' as VerificationStatus,
+          verificationMessage: '',
+        };
+        const selectedIndex = Math.max(0, mapped.findIndex((entry) => entry.id === savedProblemId));
+
         setProblems(mapped);
-        setSelectedProblemIndex(mapped.length - 1);
+        setSelectedProblemIndex(selectedIndex);
+        setProblemArtifacts((previous) => {
+          const next = { ...previous };
+          if (problem.id !== savedProblemId) {
+            delete next[problem.id];
+          }
+          next[savedProblemId] = {
+            ...sourceArtifact,
+            hiddenZipFile: null,
+            correctSolutionFile: null,
+            verificationStatus: 'passed',
+            verificationMessage: 'Hidden tests and correct solution verified.',
+          };
+          return next;
+        });
       }
 
       toast.success('Problem saved and hidden tests verified by backend.');
     } catch (error: any) {
+      setProblemArtifacts((previous) => ({
+        ...previous,
+        [problem.id]: {
+          hiddenZipFile: previous[problem.id]?.hiddenZipFile || null,
+          correctSolutionFile: previous[problem.id]?.correctSolutionFile || null,
+          correctSolution: previous[problem.id]?.correctSolution || '',
+          correctSolutionFileName: previous[problem.id]?.correctSolutionFileName || '',
+          verificationStatus: 'failed',
+          verificationMessage: error?.response?.data?.error || 'Hidden verification failed.',
+        },
+      }));
       toast.error(error?.response?.data?.error || 'Failed to save problem.');
     }
   };
@@ -609,10 +775,10 @@ const ContestPage: React.FC = () => {
         results: (submissionResult?.results || []).map((caseResult) => ({
           caseId: caseResult.case_id,
           passed: caseResult.passed,
-          expected: caseResult.expected,
-          received: caseResult.received || null,
+          expected: mapCaseOutputToString(caseResult.expected),
+          received: caseResult.received ? mapCaseOutputToString(caseResult.received) : null,
           error: caseResult.error,
-          input: caseResult.input,
+          input: mapCaseInputToString(caseResult.input),
         })),
       };
       
@@ -644,10 +810,10 @@ const ContestPage: React.FC = () => {
         results: submission.result.results.map((caseResult) => ({
           caseId: caseResult.case_id,
           passed: caseResult.passed,
-          expected: caseResult.expected,
-          received: caseResult.received || null,
+          expected: mapCaseOutputToString(caseResult.expected),
+          received: caseResult.received ? mapCaseOutputToString(caseResult.received) : null,
           error: caseResult.error,
-          input: caseResult.input,
+          input: mapCaseInputToString(caseResult.input),
         })),
       };
       
@@ -721,36 +887,36 @@ const ContestPage: React.FC = () => {
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
                 <label className="text-xs text-text-muted flex flex-col gap-1">
-                  Input (comma-separated)
-                  <input
-                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
-                    value={formatNumberArray(testCase.input)}
+                  Input
+                  <textarea
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[96px] font-mono"
+                    value={formatTestInput(testCase.input)}
                     onChange={(event) => {
-                      const value = parseNumberArray(event.target.value);
+                      const value = event.target.value;
                       updateTestCases(kind, (previous) =>
                         previous.map((entry, caseIndex) =>
                           caseIndex === index ? { ...entry, input: value } : entry
                         )
                       );
                     }}
-                    placeholder="-4, -1, 0, 3, 10"
+                    placeholder={'3\n5\n1 2 3 4 5\n4\n10 20 30 40\n3\n7 8 9'}
                   />
                 </label>
 
                 <label className="text-xs text-text-muted flex flex-col gap-1">
-                  Expected Output (comma-separated)
-                  <input
-                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2"
-                    value={formatNumberArray(testCase.expected)}
+                  Expected Output
+                  <textarea
+                    className="border border-line-strong rounded-md bg-bg-soft text-text-default p-2 min-h-[96px] font-mono"
+                    value={formatTestInput(testCase.expected)}
                     onChange={(event) => {
-                      const value = parseNumberArray(event.target.value);
+                      const value = event.target.value;
                       updateTestCases(kind, (previous) =>
                         previous.map((entry, caseIndex) =>
                           caseIndex === index ? { ...entry, expected: value } : entry
                         )
                       );
                     }}
-                    placeholder="0, 1, 9, 16, 100"
+                    placeholder={'15\n100\n24'}
                   />
                 </label>
               </div>
@@ -819,6 +985,16 @@ const ContestPage: React.FC = () => {
               >
                 Delete Problem
               </button>
+              {activeContestId ? (
+                <button
+                  className="border rounded-md px-2.5 py-1.5 text-xs border-line-strong text-text-muted bg-bg-soft hover:bg-bg-hover"
+                  onClick={handleDeleteContest}
+                  disabled={!canDelete}
+                  title={canDelete ? 'Delete contest' : 'Contest can only be deleted before it starts'}
+                >
+                  Delete Contest
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -862,6 +1038,13 @@ const ContestPage: React.FC = () => {
               </div>
 
               <p className="text-sm leading-relaxed text-text-default">{problem.statement}</p>
+
+              {isOwner && currentProblemArtifact?.verificationStatus !== 'idle' ? (
+                <p className="mt-2 text-xs text-text-muted">
+                  Hidden Verification: {currentProblemArtifact?.verificationStatus.toUpperCase()}
+                  {currentProblemArtifact?.verificationMessage ? ` - ${currentProblemArtifact.verificationMessage}` : ''}
+                </p>
+              ) : null}
 
               <h3 className="mt-4 mb-1.5 text-sm uppercase tracking-wider text-text-muted">Input</h3>
               <p className="text-sm leading-relaxed text-text-default">{problem.inputFormat || 'Not specified.'}</p>
@@ -939,9 +1122,9 @@ const ContestPage: React.FC = () => {
                 <div className="flex gap-2 mt-2">
                   <button
                     className="border rounded-lg py-1.5 px-3 text-sm cursor-pointer transition-all duration-120 bg-accent-default text-accent-text hover:brightness-90"
-                    onClick={handleCreateContest}
+                    onClick={handleSaveContestMetadata}
                   >
-                    {activeContestId ? 'Update Metadata (Create New)' : 'Create Contest'}
+                    {activeContestId ? 'Update Metadata' : 'Create Contest'}
                   </button>
                   {activeContestId && canDelete ? (
                     <button
@@ -1369,8 +1552,14 @@ const ContestPage: React.FC = () => {
                       ))}
                     </div>
 
-                    <p><strong>Input:</strong> [{selectedSample.input.join(', ')}]</p>
-                    <p><strong>Expected:</strong> [{selectedSample.expected.join(', ')}]</p>
+                    <div>
+                      <p><strong>Input:</strong></p>
+                      <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line-default bg-bg-soft p-2 text-xs font-mono text-text-default">{selectedSample.input}</pre>
+                    </div>
+                    <div>
+                      <p><strong>Expected:</strong></p>
+                      <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line-default bg-bg-soft p-2 text-xs font-mono text-text-default">{selectedSample.expected}</pre>
+                    </div>
                     {selectedSample.explanation ? <p><strong>Note:</strong> {selectedSample.explanation}</p> : null}
 
                     {selectedRunCase ? (
@@ -1382,10 +1571,10 @@ const ContestPage: React.FC = () => {
                         }
                       >
                         <p><strong>Status:</strong> {selectedRunCase.passed ? 'Passed' : 'Failed'}</p>
-                        <p>
-                          <strong>Your Output:</strong>{' '}
-                          {selectedRunCase.received ? `[${selectedRunCase.received.join(', ')}]` : 'No valid output'}
-                        </p>
+                        <div>
+                          <p><strong>Your Output:</strong></p>
+                          <pre className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line-default bg-bg-soft p-2 text-xs font-mono text-text-default">{selectedRunCase.received || 'No valid output'}</pre>
+                        </div>
                         {selectedRunCase.error ? <p><strong>Error:</strong> {selectedRunCase.error}</p> : null}
                       </div>
                     ) : (
@@ -1419,6 +1608,8 @@ const ContestPage: React.FC = () => {
                             correctSolutionFile: previous[problem.id]?.correctSolutionFile || null,
                             correctSolution: previous[problem.id]?.correctSolution || '',
                             correctSolutionFileName: previous[problem.id]?.correctSolutionFileName || '',
+                            verificationStatus: 'pending',
+                            verificationMessage: 'Pending verification. Save problem to validate.',
                           },
                         }));
                       }}
@@ -1442,6 +1633,8 @@ const ContestPage: React.FC = () => {
                               correctSolutionFile: null,
                               correctSolution: '',
                               correctSolutionFileName: '',
+                              verificationStatus: 'pending',
+                              verificationMessage: 'Pending verification. Save problem to validate.',
                             },
                           }));
                           return;
@@ -1456,6 +1649,8 @@ const ContestPage: React.FC = () => {
                               correctSolutionFile: file,
                               correctSolution: content,
                               correctSolutionFileName: file.name,
+                              verificationStatus: 'pending',
+                              verificationMessage: 'Pending verification. Save problem to validate.',
                             },
                           }));
                           toast.success(`Loaded correct solution file: ${file.name}`);
@@ -1469,6 +1664,13 @@ const ContestPage: React.FC = () => {
                   {problemArtifacts[problem.id]?.correctSolutionFileName ? (
                     <p className="text-xs text-text-muted mt-2">
                       Selected file: {problemArtifacts[problem.id]?.correctSolutionFileName}
+                    </p>
+                  ) : null}
+
+                  {currentProblemArtifact?.verificationStatus !== 'idle' ? (
+                    <p className="text-xs text-text-muted mt-2">
+                      Verification: {currentProblemArtifact?.verificationStatus.toUpperCase()}
+                      {currentProblemArtifact?.verificationMessage ? ` - ${currentProblemArtifact.verificationMessage}` : ''}
                     </p>
                   ) : null}
 

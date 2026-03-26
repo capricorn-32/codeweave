@@ -1,5 +1,6 @@
 import create from 'zustand';
 import { apiService } from '../services/api';
+import { normalizeAuthToken } from '../shared/utils/authToken';
 
 export interface User {
   id: string;
@@ -23,8 +24,8 @@ interface AuthStore {
 
 export const useAuthStore = create<AuthStore>((set) => ({
   user: null,
-  accessToken: localStorage.getItem('accessToken'),
-  refreshToken: localStorage.getItem('refreshToken'),
+  accessToken: normalizeAuthToken(localStorage.getItem('accessToken')),
+  refreshToken: normalizeAuthToken(localStorage.getItem('refreshToken')),
   initializing: true,
 
   signup: async (email: string, password: string, username: string) => {
@@ -58,8 +59,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   loadUser: async () => {
-    const token = localStorage.getItem('accessToken');
+    const token = normalizeAuthToken(localStorage.getItem('accessToken'));
     if (token) {
+      localStorage.setItem('accessToken', token);
       set({ accessToken: token });
       try {
         const meResponse = await apiService.auth.me();

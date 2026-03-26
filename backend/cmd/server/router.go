@@ -54,6 +54,7 @@ func buildRouter(
 		api.PUT("/auth/me", userHandler.UpdateMe)
 
 		api.POST("/contests", contestHandler.CreateContest)
+		api.PUT("/contests/:id", contestHandler.UpdateContest)
 		api.DELETE("/contests/:id", contestHandler.DeleteContest)
 		api.GET("/contests/upcoming", contestHandler.ListUpcoming)
 		api.GET("/contests/ongoing", contestHandler.ListOngoing)
@@ -62,6 +63,7 @@ func buildRouter(
 		api.GET("/contests/:id/problems", contestHandler.ListProblems)
 		api.GET("/contests/:id/problems/:problem_id", contestHandler.GetProblem)
 		api.POST("/contests/:id/problems", contestHandler.CreateProblem)
+		api.DELETE("/contests/:id/problems/:problem_id", contestHandler.DeleteProblem)
 		api.POST("/contests/:id/problems/:problem_id/run-sample", contestHandler.RunSample)
 		api.POST("/contests/:id/problems/:problem_id/submit", contestHandler.SubmitProblem)
 		api.GET("/contests/:id/problems/:problem_id/submissions", contestHandler.ListMySubmissions)

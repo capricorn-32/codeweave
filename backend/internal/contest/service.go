@@ -29,6 +29,13 @@ type CreateContestInput struct {
 	EndsAt      time.Time
 }
 
+type UpdateContestInput struct {
+	Title       string
+	Description string
+	StartsAt    time.Time
+	EndsAt      time.Time
+}
+
 type CreateProblemInput struct {
 	Title           string
 	Difficulty      string
@@ -49,7 +56,9 @@ type SolveProblemInput struct {
 
 type Service interface {
 	CreateContest(ctx context.Context, ownerID string, input CreateContestInput) (*Contest, error)
+	UpdateContest(ctx context.Context, ownerID, contestID string, input UpdateContestInput) (*Contest, error)
 	DeleteContest(ctx context.Context, ownerID, contestID string) error
+	DeleteProblem(ctx context.Context, ownerID, contestID, problemID string) error
 	ListUpcoming(ctx context.Context) ([]*Contest, error)
 	ListOngoing(ctx context.Context) ([]*Contest, error)
 	ListByOwner(ctx context.Context, ownerID string) ([]*Contest, error)
@@ -96,6 +105,39 @@ func (s *service) CreateContest(ctx context.Context, ownerID string, input Creat
 	return contest, nil
 }
 
+func (s *service) UpdateContest(ctx context.Context, ownerID, contestID string, input UpdateContestInput) (*Contest, error) {
+	if strings.TrimSpace(input.Title) == "" {
+		return nil, apperrors.NewValidationError("contest title is required")
+	}
+	if !input.EndsAt.After(input.StartsAt) {
+		return nil, apperrors.NewValidationError("contest end time must be after start time")
+	}
+
+	contest, err := s.repo.GetByID(ctx, contestID)
+	if err != nil {
+		return nil, err
+	}
+
+	if contest.OwnerID != ownerID {
+		return nil, apperrors.NewUnauthorizedError("only contest owner can update contest")
+	}
+	if contestIsEnded(contest.EndsAt) {
+		return nil, apperrors.NewValidationError("contest has already ended and cannot be edited")
+	}
+
+	contest.Title = strings.TrimSpace(input.Title)
+	contest.Description = strings.TrimSpace(input.Description)
+	contest.StartsAt = input.StartsAt
+	contest.EndsAt = input.EndsAt
+	contest.UpdatedAt = time.Now()
+
+	if err := s.repo.UpdateContest(ctx, contest); err != nil {
+		return nil, err
+	}
+
+	return contest, nil
+}
+
 func contestIsStarted(startsAt time.Time) bool {
 	return !startsAt.After(time.Now())
 }
@@ -118,6 +160,26 @@ func (s *service) DeleteContest(ctx context.Context, ownerID, contestID string) 
 	}
 
 	return s.repo.DeleteContest(ctx, contestID)
+}
+
+func (s *service) DeleteProblem(ctx context.Context, ownerID, contestID, problemID string) error {
+	contest, err := s.repo.GetByID(ctx, contestID)
+	if err != nil {
+		return err
+	}
+
+	if contest.OwnerID != ownerID {
+		return apperrors.NewUnauthorizedError("only contest owner can delete problems")
+	}
+	if contestIsEnded(contest.EndsAt) {
+		return apperrors.NewValidationError("contest has already ended and cannot be edited")
+	}
+
+	if _, err := s.repo.GetProblemByID(ctx, contestID, problemID); err != nil {
+		return err
+	}
+
+	return s.repo.DeleteProblem(ctx, contestID, problemID)
 }
 
 func (s *service) ListUpcoming(ctx context.Context) ([]*Contest, error) {
@@ -596,17 +658,15 @@ type compiledRunner struct {
 }
 
 func (r *compiledRunner) Run(ctx context.Context, input []float64) ([]float64, error) {
-	inputJSON, err := json.Marshal(input)
-	if err != nil {
-		return nil, apperrors.NewInternalError("failed to encode testcase input", err)
-	}
-
 	if len(r.runCmd) == 0 {
 		return nil, apperrors.NewInternalError("runtime command is not configured", nil)
 	}
 
+	stdinPayload := formatCodeforcesInput(input)
+	log.Printf("[judge] correct solution run: stdin=%q", strings.TrimSpace(stdinPayload))
+
 	cmd := exec.CommandContext(ctx, r.runCmd[0], r.runCmd[1:]...)
-	cmd.Stdin = bytes.NewReader(inputJSON)
+	cmd.Stdin = strings.NewReader(stdinPayload)
 	cmd.Dir = r.tempDir
 	output, runErr := cmd.CombinedOutput()
 	if runErr != nil {
@@ -983,10 +1043,24 @@ func (s *service) CreateProblem(ctx context.Context, ownerID, contestID string, 
 	for _, testCase := range hiddenTests {
 		received, runErr := runner.Run(verificationCtx, testCase.Input)
 		if runErr != nil {
+			log.Printf(
+				"[judge] correct solution runtime error on hidden testcase: case_id=%s input=%v expected=%v err=%v",
+				testCase.ID,
+				testCase.Input,
+				testCase.Expected,
+				runErr,
+			)
 			return nil, apperrors.NewValidationError("correct solution failed on hidden testcases")
 		}
 
 		if !isSameArray(received, testCase.Expected) {
+			log.Printf(
+				"[judge] correct solution mismatch on hidden testcase: case_id=%s input=%v expected=%v received=%v",
+				testCase.ID,
+				testCase.Input,
+				testCase.Expected,
+				received,
+			)
 			return nil, apperrors.NewValidationError("correct solution does not pass all hidden testcases")
 		}
 	}

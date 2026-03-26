@@ -1,7 +1,7 @@
 export interface ContestTestCase {
   id: string;
-  input: number[];
-  expected: number[];
+  input: string;
+  expected: string;
   case_type: 'sample' | 'hidden';
   explanation?: string;
   order?: number;
@@ -56,10 +56,10 @@ export interface ContestViewResponse {
 export interface JudgeCaseResult {
   caseId: string;
   passed: boolean;
-  expected: number[];
-  received: number[] | null;
+  expected: string;
+  received: string | null;
   error?: string;
-  input: number[];
+  input: string;
 }
 
 export interface JudgeRunResult {
@@ -72,9 +72,9 @@ export interface SubmissionCaseResult {
   case_id: string;
   case_type: string;
   passed: boolean;
-  input: number[];
-  expected: number[];
-  received?: number[];
+  input: string;
+  expected: string;
+  received?: string;
   error?: string;
 }
 
