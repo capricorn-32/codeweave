@@ -5,6 +5,7 @@ tmp_dir = "tmp"
   cmd = "go build -o ./tmp/codeweave-server ./cmd/server"
   bin = "./tmp/codeweave-server"
   full_bin = "./tmp/codeweave-server"
+  include_dir = ["cmd", "internal", "pkg", "migrations"]
   include_ext = ["go", "tpl", "tmpl", "html"]
   exclude_dir = ["tmp", "vendor", "testdata"]
   delay = 500

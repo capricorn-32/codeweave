@@ -1,7 +1,10 @@
 package main
 
 import (
+	"log"
 	"net/http"
+	_ "net/http/pprof"
+	"time"
 
 	"github.com/codeweave/backend/internal/auth"
 	"github.com/codeweave/backend/internal/compiler"
@@ -25,6 +28,7 @@ func buildRouter(
 	compileHandler *compiler.Handler,
 	contestHandler *contest.Handler,
 	wsHandler *websocket.Handler,
+	compileService compiler.Service,
 ) *gin.Engine {
 	if !cfg.IsDevelopment() {
 		gin.SetMode(gin.ReleaseMode)
@@ -36,9 +40,28 @@ func buildRouter(
 	router.Use(middleware.LoggingMiddleware())
 	router.Use(middleware.ErrorHandlingMiddleware())
 
+	// Health check endpoint
 	router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{
+			"status":    "ok",
+			"timestamp": time.Now().Unix(),
+		})
 	})
+
+	// Metrics endpoint
+	router.GET("/metrics", func(c *gin.Context) {
+		metrics := compileService.GetMetrics()
+		c.JSON(http.StatusOK, metrics)
+	})
+
+	// Initialize pprof profiling on port 6060
+	go func() {
+		log.Println("Profiling server starting on :6060")
+		if err := http.ListenAndServe(":6060", nil); err != nil && err != http.ErrServerClosed {
+			log.Printf("pprof server error: %v", err)
+		}
+	}()
+
 	router.GET("/ws/:session_id", wsHandler.ServeWS)
 
 	authGroup := router.Group("/api/v1/auth")

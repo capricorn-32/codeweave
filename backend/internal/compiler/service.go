@@ -1,12 +1,9 @@
 package compiler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -17,11 +14,14 @@ import (
 type Service interface {
 	CompileCpp(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
 	CompilePython(ctx context.Context, req *CompileRequest) (*CompileResponse, error)
+	GetMetrics() MetricsSnapshot
+	Shutdown(ctx context.Context) error
 }
 
 type service struct {
-	cpptimeout    int
-	pythontimeout int
+	executor   *DockerExecutor
+	workerPool *WorkerPool
+	logger     *slog.Logger
 }
 
 const portableCppHeaders = `#include <algorithm>
@@ -53,15 +53,37 @@ func normalizeCppCode(code string) string {
 	return code
 }
 
-// NewService creates a new compile service.
-func NewService(cppTimeout, pythonTimeout int) Service {
+// NewService creates a new compile service with Docker executor and worker pool.
+func NewService(
+	cppTimeout, pythonTimeout int,
+	containerMemory string,
+	containerCPUs float64,
+	containerPidsMax, containerFsizeMax int64,
+	numWorkers, queueSize int,
+) Service {
+	executor := NewDockerExecutor(
+		"golang:1.21", // Container image with g++, python3, gcc
+		containerMemory,
+		containerCPUs,
+		containerPidsMax,
+		containerFsizeMax,
+		cppTimeout,
+		pythonTimeout,
+	)
+
+	// Start cleanup worker for orphaned containers
+	executor.StartCleanupWorker()
+
+	workerPool := NewWorkerPool(numWorkers, queueSize, executor)
+
 	return &service{
-		cpptimeout:    cppTimeout,
-		pythontimeout: pythonTimeout,
+		executor:   executor,
+		workerPool: workerPool,
+		logger:     slog.Default(),
 	}
 }
 
-// CompileCpp compiles and executes C++ code.
+// CompileCpp compiles and executes C++ code in a Docker container.
 func (s *service) CompileCpp(ctx context.Context, req *CompileRequest) (*CompileResponse, error) {
 	if req.Code == "" {
 		return nil, apperrors.NewValidationError("code is required")
@@ -69,79 +91,31 @@ func (s *service) CompileCpp(ctx context.Context, req *CompileRequest) (*Compile
 
 	startTime := time.Now()
 
-	tempDir, err := os.MkdirTemp("", "codeweave-cpp-*")
-	if err != nil {
-		return nil, apperrors.NewInternalError("failed to create temp directory", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	srcFile := filepath.Join(tempDir, "code.cpp")
-	cppCode := normalizeCppCode(req.Code)
-	if err := os.WriteFile(srcFile, []byte(cppCode), 0644); err != nil {
-		return nil, apperrors.NewInternalError("failed to write source file", err)
+	// Queue the submission
+	resultChan := make(chan *ExecutionResult, 1)
+	submission := &Submission{
+		ID:       fmt.Sprintf("cpp-%d", time.Now().UnixNano()),
+		Language: "cpp",
+		Code:     req.Code,
+		Input:    req.Input,
+		Result:   resultChan,
 	}
 
-	exePath := filepath.Join(tempDir, "code")
-	compileCmd := exec.CommandContext(ctx, "g++", "-o", exePath, srcFile, "-std=c++17", "-Wall")
-
-	var compileStderr bytes.Buffer
-	compileCmd.Stderr = &compileStderr
-
-	if err := compileCmd.Run(); err != nil {
-		elapsedTime := time.Since(startTime).Milliseconds()
-		return &CompileResponse{
-			Success: false,
-			Error:   fmt.Sprintf("Compilation error: %s", compileStderr.String()),
-			Time:    elapsedTime,
-		}, nil
+	if err := s.workerPool.Submit(submission); err != nil {
+		return nil, apperrors.NewInternalError("failed to queue submission", err)
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, time.Duration(s.cpptimeout)*time.Second)
-	defer cancel()
-
-	execCmd := exec.CommandContext(execCtx, exePath)
-
-	var stdout, stderr bytes.Buffer
-	execCmd.Stdout = &stdout
-	execCmd.Stderr = &stderr
-
-	if req.Input != "" {
-		execCmd.Stdin = bytes.NewBufferString(req.Input)
-	}
-
-	if err := execCmd.Run(); err != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
-			elapsedTime := time.Since(startTime).Milliseconds()
-			return &CompileResponse{
-				Success: false,
-				Error:   fmt.Sprintf("Execution timeout (limit: %d seconds)", s.cpptimeout),
-				Time:    elapsedTime,
-			}, nil
-		}
-	}
-
-	elapsedTime := time.Since(startTime).Milliseconds()
-
-	output := stdout.String()
-	if stderr.Len() > 0 {
-		if output != "" {
-			output += "\n"
-		}
-		output += "[stderr]\n" + stderr.String()
-	}
-
-	if output == "" {
-		output = "Program executed successfully with no output"
-	}
-
+	// Return 202 Accepted immediately
 	return &CompileResponse{
-		Success: true,
-		Output:  output,
-		Time:    elapsedTime,
+		Success:      true,
+		Output:       "Submission queued for processing",
+		Time:         time.Since(startTime).Milliseconds(),
+		SubmissionID: submission.ID,
+		Status:       "QUEUED",
 	}, nil
 }
 
-// CompilePython compiles and executes Python code.
+// CompilePython compiles and executes Python code in a Docker container.
 func (s *service) CompilePython(ctx context.Context, req *CompileRequest) (*CompileResponse, error) {
 	if req.Code == "" {
 		return nil, apperrors.NewValidationError("code is required")
@@ -149,58 +123,36 @@ func (s *service) CompilePython(ctx context.Context, req *CompileRequest) (*Comp
 
 	startTime := time.Now()
 
-	tempDir, err := os.MkdirTemp("", "codeweave-python-*")
-	if err != nil {
-		return nil, apperrors.NewInternalError("failed to create temp directory", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	scriptFile := filepath.Join(tempDir, "script.py")
-	if err := os.WriteFile(scriptFile, []byte(req.Code), 0644); err != nil {
-		return nil, apperrors.NewInternalError("failed to write script file", err)
-	}
-
-	execCtx, cancel := context.WithTimeout(ctx, time.Duration(s.pythontimeout)*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(execCtx, "python3", scriptFile)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if req.Input != "" {
-		cmd.Stdin = bytes.NewBufferString(req.Input)
+	// Queue the submission
+	resultChan := make(chan *ExecutionResult, 1)
+	submission := &Submission{
+		ID:       fmt.Sprintf("py-%d", time.Now().UnixNano()),
+		Language: "python",
+		Code:     req.Code,
+		Input:    req.Input,
+		Result:   resultChan,
 	}
 
-	if err := cmd.Run(); err != nil {
-		if execCtx.Err() == context.DeadlineExceeded {
-			elapsedTime := time.Since(startTime).Milliseconds()
-			return &CompileResponse{
-				Success: false,
-				Error:   fmt.Sprintf("Execution timeout (limit: %d seconds)", s.pythontimeout),
-				Time:    elapsedTime,
-			}, nil
-		}
+	if err := s.workerPool.Submit(submission); err != nil {
+		return nil, apperrors.NewInternalError("failed to queue submission", err)
 	}
 
-	elapsedTime := time.Since(startTime).Milliseconds()
-
-	output := stdout.String()
-	if stderr.Len() > 0 {
-		if output != "" {
-			output += "\n"
-		}
-		output += "[stderr]\n" + stderr.String()
-	}
-
-	if output == "" {
-		output = "Script executed successfully with no output"
-	}
-
+	// Return 202 Accepted immediately
 	return &CompileResponse{
-		Success: true,
-		Output:  output,
-		Time:    elapsedTime,
+		Success:      true,
+		Output:       "Submission queued for processing",
+		Time:         time.Since(startTime).Milliseconds(),
+		SubmissionID: submission.ID,
+		Status:       "QUEUED",
 	}, nil
+}
+
+// GetMetrics returns current system metrics
+func (s *service) GetMetrics() MetricsSnapshot {
+	return s.workerPool.GetMetrics()
+}
+
+// Shutdown gracefully shuts down the service
+func (s *service) Shutdown(ctx context.Context) error {
+	return s.workerPool.Shutdown(ctx)
 }

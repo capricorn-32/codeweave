@@ -1,10 +1,11 @@
-.PHONY: help build run test clean fmt lint
+.PHONY: help build run test test-integration clean fmt lint
 
 help:
 	@echo "Available targets:"
 	@echo "  build       Build the application"
 	@echo "  run         Run the application"
 	@echo "  test        Run tests"
+	@echo "  test-integration Run integration tests"
 	@echo "  clean       Clean build artifacts"
 	@echo "  fmt         Format code"
 	@echo "  lint        Run linter"
@@ -18,6 +19,9 @@ run:
 
 test:
 	go test -v -cover ./...
+
+test-integration:
+	RUN_INTEGRATION_TESTS=1 go test -v ./integration
 
 clean:
 	rm -f codeweave-server

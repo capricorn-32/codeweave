@@ -57,6 +57,12 @@ func main() {
 	compileService := compiler.NewService(
 		cfg.Compiler.CppTimeout,
 		cfg.Compiler.PythonTimeout,
+		cfg.Compiler.ContainerMemory,
+		cfg.Compiler.ContainerCpus,
+		cfg.Compiler.ContainerPidsMax,
+		cfg.Compiler.ContainerFsizeMax,
+		cfg.Judge.Workers,
+		cfg.Judge.QueueBufferSize,
 	)
 	wsHub := websocket.NewHub()
 	go wsHub.Run()
@@ -79,6 +85,7 @@ func main() {
 		compileHandler,
 		contestHandler,
 		wsHandler,
+		compileService,
 	)
 
 	// Create server
@@ -109,6 +116,14 @@ func main() {
 
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("Error during server shutdown: %v", err)
+	}
+
+	// Shutdown compiler service
+	log.Println("Shutting down compiler service...")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
+	if err := compileService.Shutdown(shutdownCtx); err != nil {
+		log.Printf("Error during compiler service shutdown: %v", err)
 	}
 
 	log.Println("Server stopped")

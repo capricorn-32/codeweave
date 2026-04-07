@@ -11,6 +11,7 @@ type Config struct {
 	Database DatabaseConfig
 	JWT      JWTConfig
 	Compiler CompilerConfig
+	Judge    JudgeConfig
 }
 
 type ServerConfig struct {
@@ -37,9 +38,19 @@ type JWTConfig struct {
 }
 
 type CompilerConfig struct {
-	CppTimeout    int
-	PythonTimeout int
-	MaxMemory     int64
+	CppTimeout        int
+	PythonTimeout     int
+	MaxMemory         int64
+	ContainerMemory   string // e.g., "256m"
+	ContainerCpus     float64
+	ContainerPidsMax  int64
+	ContainerFsizeMax int64
+}
+
+type JudgeConfig struct {
+	Workers                  int
+	QueueBufferSize          int
+	ContainerCleanupInterval int // seconds
 }
 
 func Load() *Config {
@@ -65,9 +76,18 @@ func Load() *Config {
 			RefreshDuration: getEnvInt("JWT_REFRESH_DURATION", 24),
 		},
 		Compiler: CompilerConfig{
-			CppTimeout:    getEnvInt("COMPILER_CPP_TIMEOUT", 5),
-			PythonTimeout: getEnvInt("COMPILER_PYTHON_TIMEOUT", 5),
-			MaxMemory:     int64(getEnvInt("COMPILER_MAX_MEMORY", 268435456)),
+			CppTimeout:        getEnvInt("COMPILER_CPP_TIMEOUT", 5),
+			PythonTimeout:     getEnvInt("COMPILER_PYTHON_TIMEOUT", 5),
+			MaxMemory:         int64(getEnvInt("COMPILER_MAX_MEMORY", 268435456)),
+			ContainerMemory:   getEnvString("DOCKER_MEMORY_LIMIT", "5g"),
+			ContainerCpus:     getEnvFloat("DOCKER_CPU_LIMIT", 4.0),
+			ContainerPidsMax:  int64(getEnvInt("DOCKER_PIDS_LIMIT", 50)),
+			ContainerFsizeMax: int64(getEnvInt("DOCKER_FSIZE_LIMIT", 10485760)),
+		},
+		Judge: JudgeConfig{
+			Workers:                  getEnvInt("JUDGE_WORKERS", 5),
+			QueueBufferSize:          getEnvInt("JUDGE_QUEUE_SIZE", 1000),
+			ContainerCleanupInterval: getEnvInt("JUDGE_CLEANUP_INTERVAL", 30),
 		},
 	}
 }
@@ -100,6 +120,16 @@ func getEnvInt(key string, fallback int) int {
 		i, err := strconv.Atoi(v)
 		if err == nil {
 			return i
+		}
+	}
+	return fallback
+}
+
+func getEnvFloat(key string, fallback float64) float64 {
+	if v := os.Getenv(key); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err == nil {
+			return f
 		}
 	}
 	return fallback
