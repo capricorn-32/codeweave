@@ -62,6 +62,44 @@ Contest problem validation/submission currently executes JavaScript user code vi
 
 Full endpoint docs: `docs/API.md`
 
+## Compiler Flow (Request to Output)
+
+The compiler pipeline is synchronous from API caller perspective: the request waits until execution finishes and then returns final output/verdict.
+
+```mermaid
+flowchart TD
+	A[Frontend sends POST /api/v1/sessions/:id/compile/:language<br/>Body: language, code, input] --> B[Compile Handler<br/>Validate and bind JSON]
+	B --> C[Compiler Service submitAndWait]
+	C --> D[Create Submission ID and result channel]
+	D --> E[Push submission to WorkerPool queue]
+	E --> F[Worker picks submission]
+	F --> G{Language}
+
+	G -->|cpp| H[DockerExecutor ExecuteCpp]
+	G -->|python| I[DockerExecutor ExecutePython]
+
+	H --> J[Create temp workspace in /tmp]
+	I --> J
+	J --> K[Write source and optional input files]
+	K --> L[Run sandbox container with limits<br/>CPU, memory, pids, file size, no network]
+	L --> M{Result}
+
+	M -->|compile/runtime error| N[Build error payload<br/>success=false, verdict=RE/TLE/MLE]
+	M -->|success| O[Build success payload<br/>success=true, verdict=AC, stdout/stderr]
+
+	N --> P[Worker sends ExecutionResult to channel]
+	O --> P
+	P --> Q[Service returns CompileResponse<br/>status=COMPLETED, output/error, execution_time_ms]
+	Q --> R[Frontend output panel renders stdout/stderr and verdict]
+```
+
+Step summary:
+- Request reaches compile route for C++ or Python.
+- Service enqueues submission and waits for worker completion.
+- Worker executes code through Docker sandbox with security/resource constraints.
+- Executor returns success/error details with verdict.
+- Service responds with final CompileResponse consumed by frontend output panel.
+
 ## Developer Commands
 
 Backend:

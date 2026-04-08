@@ -104,29 +104,30 @@ func (de *DockerExecutor) ExecuteCpp(ctx context.Context, code, input string) *E
 
 	// Build Docker run command with security hardening
 	containerID := fmt.Sprintf("codeweave-cpp-%d", time.Now().UnixNano())
-	dockerArgs := []string{
+	compileDockerArgs := []string{
 		"run",
 		"--rm",
 		"--name", containerID,
+		"--label", "codeweave.executor=true",
 		"--memory", de.containerMemory,
 		"--cpus", fmt.Sprintf("%.1f", de.containerCPUs),
 		"--pids-limit", fmt.Sprintf("%d", de.containerPidsMax),
 		"--network", "none",
 		"--read-only",
-		fmt.Sprintf("--tmpfs=/tmp:size=64m"),
+		fmt.Sprintf("--tmpfs=/tmp:exec,size=64m"),
 		"--ulimit", fmt.Sprintf("nproc=%d", de.containerPidsMax),
 		"--ulimit", fmt.Sprintf("fsize=%d", de.containerFsizeMax),
 		"--security-opt=no-new-privileges",
 		"--user", "1000:1000",
-		"-v", fmt.Sprintf("%s:/code:ro", tempDir),
+		"-v", fmt.Sprintf("%s:/code", tempDir),
 	}
 
 	// Compile in container
 	compileCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	compileCmdArgs := append(dockerArgs, de.containerImage,
-		"sh", "-c", "cd /tmp && cp /code/code.cpp . && g++ -o code code.cpp -std=c++17 -Wall")
+	compileCmdArgs := append(compileDockerArgs, de.containerImage,
+		"sh", "-c", "g++ -o /code/code /code/code.cpp -std=c++17 -Wall")
 
 	compileCmd := exec.CommandContext(compileCtx, "docker", compileCmdArgs...)
 	var compileStderr bytes.Buffer
@@ -148,12 +149,30 @@ func (de *DockerExecutor) ExecuteCpp(ctx context.Context, code, input string) *E
 	defer execCancel()
 
 	// Build execution command
-	execShCmd := "cd /tmp && ./code"
+	execShCmd := "/code/code"
 	if inputFile != "" {
-		execShCmd = fmt.Sprintf("cd /tmp && ./code < /code/input.txt")
+		execShCmd = fmt.Sprintf("/code/code < /code/input.txt")
 	}
 
-	execDockerArgs := append(dockerArgs, de.containerImage, "sh", "-c", execShCmd)
+	execDockerArgs := []string{
+		"run",
+		"--rm",
+		"--name", containerID,
+		"--label", "codeweave.executor=true",
+		"--memory", de.containerMemory,
+		"--cpus", fmt.Sprintf("%.1f", de.containerCPUs),
+		"--pids-limit", fmt.Sprintf("%d", de.containerPidsMax),
+		"--network", "none",
+		"--read-only",
+		fmt.Sprintf("--tmpfs=/tmp:exec,size=64m"),
+		"--ulimit", fmt.Sprintf("nproc=%d", de.containerPidsMax),
+		"--ulimit", fmt.Sprintf("fsize=%d", de.containerFsizeMax),
+		"--security-opt=no-new-privileges",
+		"--user", "1000:1000",
+		"-v", fmt.Sprintf("%s:/code:ro", tempDir),
+		de.containerImage,
+		"sh", "-c", execShCmd,
+	}
 	execCmd := exec.CommandContext(execCtx, "docker", execDockerArgs...)
 
 	var stdout, stderr bytes.Buffer
@@ -176,21 +195,30 @@ func (de *DockerExecutor) ExecuteCpp(ctx context.Context, code, input string) *E
 		}
 	}
 
+	stderrStr := stderr.String()
+	stdoutStr := stdout.String()
+
 	// Check for runtime errors
 	if err != nil {
-		if strings.Contains(stderr.String(), "Segmentation fault") || strings.Contains(stderr.String(), "signal") {
-			return &ExecutionResult{
-				Success:       false,
-				Error:         stderr.String(),
-				ExecutionTime: totalTime,
-				ContainerID:   containerID,
-				Verdict:       "RE",
-			}
+		runtimeErr := strings.TrimSpace(stderrStr)
+		if runtimeErr == "" {
+			runtimeErr = strings.TrimSpace(stdoutStr)
+		}
+		if runtimeErr == "" {
+			runtimeErr = "Runtime execution failed"
+		}
+
+		return &ExecutionResult{
+			Success:       false,
+			Error:         runtimeErr,
+			ExecutionTime: totalTime,
+			ContainerID:   containerID,
+			Verdict:       "RE",
 		}
 	}
 
 	// Check for memory limit exceeded
-	if strings.Contains(stderr.String(), "Cannot allocate memory") || strings.Contains(stdout.String(), "std::bad_alloc") {
+	if strings.Contains(stderrStr, "Cannot allocate memory") || strings.Contains(stdoutStr, "std::bad_alloc") {
 		return &ExecutionResult{
 			Success:       false,
 			Error:         "Memory Limit Exceeded",
@@ -200,9 +228,13 @@ func (de *DockerExecutor) ExecuteCpp(ctx context.Context, code, input string) *E
 		}
 	}
 
-	output := stdout.String()
-	if stderr.Len() > 0 && output != "" {
-		output += "\n[stderr]\n" + stderr.String()
+	output := strings.TrimSpace(stdoutStr)
+	if strings.TrimSpace(stderrStr) != "" {
+		if output != "" {
+			output += "\n[stderr]\n" + strings.TrimSpace(stderrStr)
+		} else {
+			output = "[stderr]\n" + strings.TrimSpace(stderrStr)
+		}
 	}
 
 	if output == "" {
@@ -265,12 +297,13 @@ func (de *DockerExecutor) ExecutePython(ctx context.Context, code, input string)
 		"run",
 		"--rm",
 		"--name", containerID,
+		"--label", "codeweave.executor=true",
 		"--memory", de.containerMemory,
 		"--cpus", fmt.Sprintf("%.1f", de.containerCPUs),
 		"--pids-limit", fmt.Sprintf("%d", de.containerPidsMax),
 		"--network", "none",
 		"--read-only",
-		fmt.Sprintf("--tmpfs=/tmp:size=64m"),
+		fmt.Sprintf("--tmpfs=/tmp:exec,size=64m"),
 		"--ulimit", fmt.Sprintf("nproc=%d", de.containerPidsMax),
 		"--ulimit", fmt.Sprintf("fsize=%d", de.containerFsizeMax),
 		"--security-opt=no-new-privileges",
@@ -322,23 +355,35 @@ func (de *DockerExecutor) ExecutePython(ctx context.Context, code, input string)
 		}
 	}
 
+	stderrStr := stderr.String()
+	stdoutStr := stdout.String()
+
 	// Check for runtime errors
 	if err != nil {
-		stderrStr := stderr.String()
-		if strings.Contains(stderrStr, "RecursionError") || strings.Contains(stderrStr, "Traceback") {
-			return &ExecutionResult{
-				Success:       false,
-				Error:         stderrStr,
-				ExecutionTime: totalTime,
-				ContainerID:   containerID,
-				Verdict:       "RE",
-			}
+		runtimeErr := strings.TrimSpace(stderrStr)
+		if runtimeErr == "" {
+			runtimeErr = strings.TrimSpace(stdoutStr)
+		}
+		if runtimeErr == "" {
+			runtimeErr = "Runtime execution failed"
+		}
+
+		return &ExecutionResult{
+			Success:       false,
+			Error:         runtimeErr,
+			ExecutionTime: totalTime,
+			ContainerID:   containerID,
+			Verdict:       "RE",
 		}
 	}
 
-	output := stdout.String()
-	if stderr.Len() > 0 && output != "" {
-		output += "\n[stderr]\n" + stderr.String()
+	output := strings.TrimSpace(stdoutStr)
+	if strings.TrimSpace(stderrStr) != "" {
+		if output != "" {
+			output += "\n[stderr]\n" + strings.TrimSpace(stderrStr)
+		} else {
+			output = "[stderr]\n" + strings.TrimSpace(stderrStr)
+		}
 	}
 
 	if output == "" {
@@ -370,32 +415,22 @@ func (de *DockerExecutor) CleanupOrphanedContainers(maxAge time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// List all containers with "codeweave" prefix
-	cmd := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "name=codeweave", "--format", "table {{.ID}}\t{{.CreatedAt}}")
-	output, err := cmd.Output()
+	// Only prune stopped containers created by the compiler executor.
+	// This prevents accidental deletion of app services such as backend/postgres/redis.
+	untilFilter := fmt.Sprintf("until=%ds", int(maxAge.Seconds()))
+	cmd := exec.CommandContext(
+		ctx,
+		"docker", "container", "prune", "-f",
+		"--filter", "label=codeweave.executor=true",
+		"--filter", untilFilter,
+	)
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		de.logger.Error("Failed to list containers", slog.Any("error", err))
+		de.logger.Error("Failed to prune executor containers", slog.Any("error", err), slog.String("output", string(output)))
 		return
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	for i, line := range lines {
-		if i == 0 {
-			continue // Skip header
-		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			continue
-		}
-
-		containerID := parts[0]
-		de.cleanupContainer(containerID)
-		de.logger.Info("Cleaned up orphaned container", slog.String("container", containerID))
-	}
+	de.logger.Debug("Pruned executor containers", slog.String("result", strings.TrimSpace(string(output))))
 }
 
 // StartCleanupWorker starts a background goroutine to clean up orphaned containers

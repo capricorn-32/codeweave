@@ -14,10 +14,11 @@ interface CollaboratorListProps {
 
 const CollaboratorList: React.FC<CollaboratorListProps> = ({ collaborators, onlineUserIds = [] }) => {
   const onlineSet = new Set(onlineUserIds);
+  const onlineCount = collaborators.filter((user) => user.user_id && onlineSet.has(user.user_id)).length;
 
   return (
     <div className="cw-collab-card">
-      <div className="cw-section-title">Collaborators ({onlineSet.size} online)</div>
+      <div className="cw-section-title">Collaborators {onlineCount}/{collaborators.length} online</div>
       <div className="cw-collab-list">
         {collaborators.length === 0 && <div className="cw-muted">No collaborators.</div>}
         {collaborators.map((user) => (

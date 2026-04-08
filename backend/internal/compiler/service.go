@@ -89,30 +89,7 @@ func (s *service) CompileCpp(ctx context.Context, req *CompileRequest) (*Compile
 		return nil, apperrors.NewValidationError("code is required")
 	}
 
-	startTime := time.Now()
-
-	// Queue the submission
-	resultChan := make(chan *ExecutionResult, 1)
-	submission := &Submission{
-		ID:       fmt.Sprintf("cpp-%d", time.Now().UnixNano()),
-		Language: "cpp",
-		Code:     req.Code,
-		Input:    req.Input,
-		Result:   resultChan,
-	}
-
-	if err := s.workerPool.Submit(submission); err != nil {
-		return nil, apperrors.NewInternalError("failed to queue submission", err)
-	}
-
-	// Return 202 Accepted immediately
-	return &CompileResponse{
-		Success:      true,
-		Output:       "Submission queued for processing",
-		Time:         time.Since(startTime).Milliseconds(),
-		SubmissionID: submission.ID,
-		Status:       "QUEUED",
-	}, nil
+	return s.submitAndWait(ctx, "cpp", req)
 }
 
 // CompilePython compiles and executes Python code in a Docker container.
@@ -121,13 +98,21 @@ func (s *service) CompilePython(ctx context.Context, req *CompileRequest) (*Comp
 		return nil, apperrors.NewValidationError("code is required")
 	}
 
+	return s.submitAndWait(ctx, "python", req)
+}
+
+func (s *service) submitAndWait(ctx context.Context, language string, req *CompileRequest) (*CompileResponse, error) {
 	startTime := time.Now()
 
-	// Queue the submission
 	resultChan := make(chan *ExecutionResult, 1)
+	prefix := "py"
+	if language == "cpp" {
+		prefix = "cpp"
+	}
+
 	submission := &Submission{
-		ID:       fmt.Sprintf("py-%d", time.Now().UnixNano()),
-		Language: "python",
+		ID:       fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()),
+		Language: language,
 		Code:     req.Code,
 		Input:    req.Input,
 		Result:   resultChan,
@@ -137,14 +122,27 @@ func (s *service) CompilePython(ctx context.Context, req *CompileRequest) (*Comp
 		return nil, apperrors.NewInternalError("failed to queue submission", err)
 	}
 
-	// Return 202 Accepted immediately
-	return &CompileResponse{
-		Success:      true,
-		Output:       "Submission queued for processing",
-		Time:         time.Since(startTime).Milliseconds(),
-		SubmissionID: submission.ID,
-		Status:       "QUEUED",
-	}, nil
+	select {
+	case <-ctx.Done():
+		return nil, apperrors.NewInternalError("compile request cancelled", ctx.Err())
+	case result := <-resultChan:
+		response := &CompileResponse{
+			Success:       result.Success,
+			Output:        result.Output,
+			Error:         result.Error,
+			Time:          time.Since(startTime).Milliseconds(),
+			SubmissionID:  submission.ID,
+			Status:        "COMPLETED",
+			ExecutionTime: result.ExecutionTime,
+			Verdict:       result.Verdict,
+		}
+
+		if !result.Success && response.Output == "" {
+			response.Output = result.Error
+		}
+
+		return response, nil
+	}
 }
 
 // GetMetrics returns current system metrics

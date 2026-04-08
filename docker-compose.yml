@@ -1,77 +1,74 @@
 services:
-  postgres:
-    image: postgres:15-alpine
-    container_name: codeweave-postgres
-    restart: unless-stopped
+  db:
+    image: postgres:16-alpine
+    container_name: codeweave-db-prod
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: codeweave
+      POSTGRES_USER: ${PROD_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${PROD_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${PROD_DB_NAME:-codeweave}
     ports:
-      - "5432:5432"
+      - "${PROD_DB_PORT:-5433}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - codeweave_prod_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d codeweave"]
+      test: ["CMD-SHELL", "pg_isready -U ${PROD_DB_USER:-postgres} -d ${PROD_DB_NAME:-codeweave}"]
       interval: 10s
       timeout: 5s
       retries: 10
-
-  redis:
-    image: redis:7-alpine
-    container_name: codeweave-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
 
   backend:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.backend
-    container_name: codeweave-backend
-    restart: unless-stopped
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: codeweave-backend-prod
     environment:
-      ENVIRONMENT: production
       PORT: 8080
-      DB_HOST: postgres
+      ENVIRONMENT: production
+      DB_HOST: db
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_NAME: codeweave
+      DB_USER: ${PROD_DB_USER:-postgres}
+      DB_PASSWORD: ${PROD_DB_PASSWORD:-postgres}
+      DB_NAME: ${PROD_DB_NAME:-codeweave}
       DB_SSLMODE: disable
-      JWT_SECRET: change-me-in-production
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-prod}
+      JWT_ACCESS_DURATION: ${JWT_ACCESS_DURATION:-60}
+      JWT_REFRESH_DURATION: ${JWT_REFRESH_DURATION:-24}
+      COMPILER_CPP_TIMEOUT: ${COMPILER_CPP_TIMEOUT:-5}
+      COMPILER_PYTHON_TIMEOUT: ${COMPILER_PYTHON_TIMEOUT:-5}
+      COMPILER_MAX_MEMORY: ${COMPILER_MAX_MEMORY:-268435456}
+      DOCKER_MEMORY_LIMIT: ${DOCKER_MEMORY_LIMIT:-256m}
+      DOCKER_CPU_LIMIT: ${DOCKER_CPU_LIMIT:-1.0}
+      DOCKER_PIDS_LIMIT: ${DOCKER_PIDS_LIMIT:-50}
+      DOCKER_FSIZE_LIMIT: ${DOCKER_FSIZE_LIMIT:-10485760}
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-5}
+      JUDGE_QUEUE_SIZE: ${JUDGE_QUEUE_SIZE:-1000}
+      JUDGE_CLEANUP_INTERVAL: ${JUDGE_CLEANUP_INTERVAL:-30}
     ports:
       - "8080:8080"
+      - "6060:6060"
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
+      db:
         condition: service_healthy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp:/tmp
+    restart: unless-stopped
 
   frontend:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.frontend
-    container_name: codeweave-frontend
-    restart: unless-stopped
-    environment:
-      REACT_APP_API_URL: http://localhost:8080/api/v1
-      REACT_APP_WS_URL: ws://localhost:8080
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: prod
+      args:
+        REACT_APP_API_URL: ${REACT_APP_API_URL:-http://localhost:8080/api/v1}
+        REACT_APP_WS_URL: ${REACT_APP_WS_URL:-ws://localhost:8080}
+    container_name: codeweave-frontend-prod
     ports:
-      - "3000:3000"
+      - "3000:80"
     depends_on:
       - backend
+    restart: unless-stopped
 
 volumes:
-  postgres_data:
-  redis_data:
+  codeweave_prod_pgdata:

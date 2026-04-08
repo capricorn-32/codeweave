@@ -1,91 +1,78 @@
 services:
-  postgres:
-    image: postgres:15-alpine
-    container_name: codeweave-postgres-dev
-    restart: unless-stopped
+  db:
+    image: postgres:16-alpine
+    container_name: codeweave-db-dev
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: codeweave
+      POSTGRES_USER: ${DEV_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DEV_DB_NAME:-codeweave}
     ports:
-      - "5432:5432"
+      - "${DEV_DB_PORT:-5432}:5432"
     volumes:
-      - postgres_data_dev:/var/lib/postgresql/data
+      - codeweave_dev_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d codeweave"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U ${DEV_DB_USER:-postgres} -d ${DEV_DB_NAME:-codeweave}"]
+      interval: 10s
       timeout: 5s
-      retries: 20
-
-  redis:
-    image: redis:7-alpine
-    container_name: codeweave-redis-dev
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data_dev:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
+      retries: 10
 
   backend:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.backend.dev
+      context: ./backend
+      dockerfile: Dockerfile
     container_name: codeweave-backend-dev
-    restart: unless-stopped
-    working_dir: /app/backend
-    command: /go/bin/air -c .air.toml
+    user: "0:0"
     environment:
-      ENVIRONMENT: development
       PORT: 8080
-      DB_HOST: postgres
+      ENVIRONMENT: development
+      DB_HOST: db
       DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_NAME: codeweave
+      DB_USER: ${DEV_DB_USER:-postgres}
+      DB_PASSWORD: ${DEV_DB_PASSWORD:-postgres}
+      DB_NAME: ${DEV_DB_NAME:-codeweave}
       DB_SSLMODE: disable
-      JWT_SECRET: dev-secret-change-me
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      JWT_ACCESS_DURATION: ${JWT_ACCESS_DURATION:-60}
+      JWT_REFRESH_DURATION: ${JWT_REFRESH_DURATION:-24}
+      COMPILER_CPP_TIMEOUT: ${COMPILER_CPP_TIMEOUT:-5}
+      COMPILER_PYTHON_TIMEOUT: ${COMPILER_PYTHON_TIMEOUT:-5}
+      COMPILER_MAX_MEMORY: ${COMPILER_MAX_MEMORY:-268435456}
+      DOCKER_MEMORY_LIMIT: ${DOCKER_MEMORY_LIMIT:-256m}
+      DOCKER_CPU_LIMIT: ${DOCKER_CPU_LIMIT:-1.0}
+      DOCKER_PIDS_LIMIT: ${DOCKER_PIDS_LIMIT:-50}
+      DOCKER_FSIZE_LIMIT: ${DOCKER_FSIZE_LIMIT:-10485760}
+      JUDGE_WORKERS: ${JUDGE_WORKERS:-5}
+      JUDGE_QUEUE_SIZE: ${JUDGE_QUEUE_SIZE:-1000}
+      JUDGE_CLEANUP_INTERVAL: ${JUDGE_CLEANUP_INTERVAL:-30}
     ports:
       - "8080:8080"
-    volumes:
-      - ./backend:/app/backend
-      - backend_go_cache:/go/pkg/mod
-      - backend_build_cache:/root/.cache/go-build
-      - /var/run/docker.sock:/var/run/docker.sock
+      - "6060:6060"
     depends_on:
-      postgres:
+      db:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp:/tmp
 
   frontend:
-    image: node:20-alpine
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: dev
     container_name: codeweave-frontend-dev
-    restart: unless-stopped
-    working_dir: /app/frontend
-    command: sh -c "npm install && npm start"
     environment:
-      REACT_APP_API_URL: http://localhost:8080/api/v1
-      REACT_APP_WS_URL: ws://localhost:8080
+      REACT_APP_API_URL: ${REACT_APP_API_URL:-http://localhost:8080/api/v1}
+      REACT_APP_WS_URL: ${REACT_APP_WS_URL:-ws://localhost:8080}
       CHOKIDAR_USEPOLLING: "true"
       WATCHPACK_POLLING: "true"
-      WDS_SOCKET_PORT: "3000"
     ports:
       - "3000:3000"
-    volumes:
-      - ./frontend:/app/frontend
-      - frontend_node_modules:/app/frontend/node_modules
     depends_on:
       - backend
+    volumes:
+      - ./frontend:/app
+      - codeweave_frontend_node_modules:/app/node_modules
 
 volumes:
-  postgres_data_dev:
-  redis_data_dev:
-  backend_go_cache:
-  backend_build_cache:
-  frontend_node_modules:
+  codeweave_dev_pgdata:
+  codeweave_frontend_node_modules:

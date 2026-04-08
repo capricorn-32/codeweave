@@ -39,6 +39,7 @@ const EditorPage: React.FC = () => {
   const [stdout, setStdout] = useState('');
   const [stderr, setStderr] = useState('');
   const [compileOutput, setCompileOutput] = useState('');
+  const [stdin, setStdin] = useState('');
   const [execTime, setExecTime] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
   const [invalidAccessMessage, setInvalidAccessMessage] = useState('');
@@ -58,6 +59,7 @@ const EditorPage: React.FC = () => {
   const yDocRef = useRef<Y.Doc | null>(null);
   const yTextRef = useRef<Y.Text | null>(null);
   const pendingCRDTUpdatesRef = useRef<string[]>([]);
+  const sessionIOKey = sessionId ? `cw:session-io:${sessionId}` : null;
 
   const { connected, messages, send, clientId } = useWebSocket(sessionId || '', accessToken, user?.username);
 
@@ -129,6 +131,71 @@ const EditorPage: React.FC = () => {
       });
     }
   }, [sessionId, loadFile, loadCollaborators, loadPresence]);
+
+  useEffect(() => {
+    if (!sessionIOKey) {
+      setStdin('');
+      setStdout('');
+      setStderr('');
+      setCompileOutput('');
+      setExecTime(0);
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem(sessionIOKey);
+      if (!raw) {
+        setStdin('');
+        setStdout('');
+        setStderr('');
+        setCompileOutput('');
+        setExecTime(0);
+        return;
+      }
+
+      const parsed = JSON.parse(raw) as {
+        stdin?: string;
+        stdout?: string;
+        stderr?: string;
+        compileOutput?: string;
+        execTime?: number;
+      };
+
+      setStdin(typeof parsed.stdin === 'string' ? parsed.stdin : '');
+      setStdout(typeof parsed.stdout === 'string' ? parsed.stdout : '');
+      setStderr(typeof parsed.stderr === 'string' ? parsed.stderr : '');
+      setCompileOutput(typeof parsed.compileOutput === 'string' ? parsed.compileOutput : '');
+      setExecTime(typeof parsed.execTime === 'number' ? parsed.execTime : 0);
+    } catch (err) {
+      console.error('Failed to restore session terminal state:', err);
+      setStdin('');
+      setStdout('');
+      setStderr('');
+      setCompileOutput('');
+      setExecTime(0);
+    }
+  }, [sessionIOKey]);
+
+  useEffect(() => {
+    if (!sessionIOKey) {
+      return;
+    }
+
+    try {
+      localStorage.setItem(
+        sessionIOKey,
+        JSON.stringify({
+          stdin,
+          stdout,
+          stderr,
+          compileOutput,
+          execTime,
+        }),
+      );
+    } catch (err) {
+      console.error('Failed to persist session terminal state:', err);
+    }
+  }, [sessionIOKey, stdin, stdout, stderr, compileOutput, execTime]);
 
   useEffect(() => {
     setStatusMessage(connected ? 'Live collaboration connected' : 'Offline mode');
@@ -497,11 +564,11 @@ const EditorPage: React.FC = () => {
       setStatusMessage('Please select a file first');
       return;
     }
-    
+
     // Capture current file and code to avoid stale closures
     const fileToCompile = currentFile;
     const codeToCompile = code;
-    
+
     try {
       setCompiling(true);
       setStdout('');
@@ -528,25 +595,27 @@ const EditorPage: React.FC = () => {
       setStatusMessage('Please select a file first');
       return;
     }
-    
+
     // Capture current file and code to avoid stale closures
     const fileToExecute = currentFile;
     const codeToExecute = code;
-    
+
     try {
       setExecuting(true);
       setStdout('');
       setStderr('');
+      setCompileOutput('');
       const response = await editorService.compile(
         sessionId || '',
         fileToExecute.language as 'cpp' | 'python',
         codeToExecute,
+        stdin,
       );
       if (response.data.success) {
         setStdout(response.data.output || 'Execution completed successfully');
         setStatusMessage('Execution successful');
       } else {
-        setStderr(response.data.error || 'Execution failed');
+        setStderr(response.data.error || response.data.output || 'Execution failed');
         setStatusMessage('Execution failed');
       }
       setExecTime(response.data.time || 0);
@@ -657,8 +726,12 @@ const EditorPage: React.FC = () => {
       <div className="cw-editor-head cw-reveal">
         <div className="cw-editor-title-block">
           <p className="cw-kicker">Session Studio</p>
-          <h1>{currentFile?.name || 'Editor'}</h1>
-          <p>{statusMessage || 'Ready'}</p>
+          <div className="flex justify-center items-center gap-2">
+            <h1>{currentFile?.name || 'Editor'}</h1>
+            {currentFile && <span className="cw-editor-meta-chip mt-2">{currentFile.language.toUpperCase()}</span>}
+            {sessionId && <span className="cw-editor-meta-chip mt-2">Session {sessionId.slice(0, 8)}</span>}
+            <p className='text-xs mt-2'>{statusMessage || 'Ready'}</p>
+          </div>
         </div>
         <div className="cw-inline-actions">
           {autoSaving && <span className="cw-muted">Autosaving...</span>}
@@ -678,15 +751,6 @@ const EditorPage: React.FC = () => {
       <div className="cw-editor-layout">
         <aside className="cw-editor-side">
           {loading && <div className="cw-muted">Loading file...</div>}
-          {currentFile && (
-            <div className="cw-file-card">
-              <div className="cw-section-title">Session File</div>
-              <div className="cw-file-info">
-                <div><strong>{currentFile.name}</strong></div>
-                <div className="cw-muted">{currentFile.language.toUpperCase()}</div>
-              </div>
-            </div>
-          )}
           <CollaboratorList collaborators={collaborators} onlineUserIds={connectedUserIds} />
           <div className="cw-chat-card">
             <div className="cw-section-title">Live Chat</div>
@@ -744,6 +808,8 @@ const EditorPage: React.FC = () => {
             stderr={stderr}
             compileOutput={compileOutput}
             execTime={execTime}
+            input={stdin}
+            onInputChange={setStdin}
           />
         </main>
       </div>

@@ -1,0 +1,7 @@
+tmp
+bin
+coverage.out
+.git
+.gitignore
+Dockerfile
+README.md
