@@ -1,5 +1,27 @@
 # CodeWeave
 
+## Product Showcase
+
+### Homepage
+
+![CodeWeave Homepage View 1](ss/homepage-view-1.png)
+![CodeWeave Homepage View 2](ss/homepage-view-2.png)
+
+### Editor And Session Views
+
+![CodeWeave Session Editor View](ss/session-editor-view.png)
+![CodeWeave Contest Editor View](ss/contest-editor-view.png)
+
+### Contest Creation
+
+![CodeWeave Contest Create View](ss/contest-create-view.png)
+
+### Live Compile Demo (Video)
+
+<video src="ss/editor-code-compilation-view.mov" controls width="100%"></video>
+
+Direct video link: [editor-code-compilation-view.mov](ss/editor-code-compilation-view.mov)
+
 CodeWeave is a collaborative coding platform with:
 - Real-time shared editing over WebSocket
 - Session-based file management and versioning
