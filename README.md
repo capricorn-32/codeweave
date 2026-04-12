@@ -2,6 +2,12 @@
 
 ## Product Showcase
 
+### Live Compile Demo
+
+![CodeWeave Live Compile Demo](ss/editor-code-compilation-view.gif)
+
+High-quality video: [editor-code-compilation-view.mov](ss/editor-code-compilation-view.mov)
+
 ### Homepage
 
 ![CodeWeave Homepage View 1](ss/homepage-view-1.png)
@@ -15,12 +21,6 @@
 ### Contest Creation
 
 ![CodeWeave Contest Create View](ss/contest-create-view.png)
-
-### Live Compile Demo (Video)
-
-<video src="ss/editor-code-compilation-view.mov" controls width="100%"></video>
-
-Direct video link: [editor-code-compilation-view.mov](ss/editor-code-compilation-view.mov)
 
 CodeWeave is a collaborative coding platform with:
 - Real-time shared editing over WebSocket
