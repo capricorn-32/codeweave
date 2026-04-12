@@ -8,6 +8,10 @@
 
 High-quality video: [editor-code-compilation-view.mov](ss/editor-code-compilation-view.mov)
 
+### Landing Page
+
+![CodeWeave Landing Page](ss/landing-page.png)
+
 ### Homepage
 
 ![CodeWeave Homepage View 1](ss/homepage-view-1.png)
