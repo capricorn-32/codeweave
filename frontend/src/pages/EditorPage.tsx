@@ -52,6 +52,7 @@ const EditorPage: React.FC = () => {
   const [connectedUserIds, setConnectedUserIds] = useState<string[]>([]);
   const [autoSaving, setAutoSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [hydratedSessionIOKey, setHydratedSessionIOKey] = useState<string | null>(null);
   const cursorDebounceRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveInFlightRef = useRef(false);
@@ -133,12 +134,15 @@ const EditorPage: React.FC = () => {
   }, [sessionId, loadFile, loadCollaborators, loadPresence]);
 
   useEffect(() => {
+    setHydratedSessionIOKey(null);
+
     if (!sessionIOKey) {
       setStdin('');
       setStdout('');
       setStderr('');
       setCompileOutput('');
       setExecTime(0);
+      setHydratedSessionIOKey(null);
       return;
     }
 
@@ -166,6 +170,7 @@ const EditorPage: React.FC = () => {
       setStderr(typeof parsed.stderr === 'string' ? parsed.stderr : '');
       setCompileOutput(typeof parsed.compileOutput === 'string' ? parsed.compileOutput : '');
       setExecTime(typeof parsed.execTime === 'number' ? parsed.execTime : 0);
+      setHydratedSessionIOKey(sessionIOKey);
     } catch (err) {
       console.error('Failed to restore session terminal state:', err);
       setStdin('');
@@ -173,11 +178,17 @@ const EditorPage: React.FC = () => {
       setStderr('');
       setCompileOutput('');
       setExecTime(0);
+      setHydratedSessionIOKey(sessionIOKey);
     }
   }, [sessionIOKey]);
 
   useEffect(() => {
     if (!sessionIOKey) {
+      return;
+    }
+
+    // Avoid writing stale values during session transitions before hydration completes.
+    if (hydratedSessionIOKey !== sessionIOKey) {
       return;
     }
 
@@ -195,7 +206,7 @@ const EditorPage: React.FC = () => {
     } catch (err) {
       console.error('Failed to persist session terminal state:', err);
     }
-  }, [sessionIOKey, stdin, stdout, stderr, compileOutput, execTime]);
+  }, [sessionIOKey, hydratedSessionIOKey, stdin, stdout, stderr, compileOutput, execTime]);
 
   useEffect(() => {
     setStatusMessage(connected ? 'Live collaboration connected' : 'Offline mode');

@@ -28,7 +28,7 @@ const OutputPanel: React.FC<OutputPanelProps> = ({
         <div className="cw-output-body">
           <div className="cw-terminal-input-head">Stdin</div>
           <textarea
-            className="cw-terminal-input"
+            className="bg-transparent w-full h-full p-2 border-none rounded focus:outline-none focus:ring focus:border-black resize-none text-sm"
             value={input}
             onChange={(event) => onInputChange(event.target.value)}
             placeholder="Enter custom input for your program."
