@@ -154,6 +154,7 @@ const EditorPage: React.FC = () => {
         setStderr('');
         setCompileOutput('');
         setExecTime(0);
+        setHydratedSessionIOKey(sessionIOKey);
         return;
       }
 
